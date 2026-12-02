@@ -37,6 +37,11 @@ import {
 } from './hypotheses.ts';
 import { splitTimeRange, type ResearchTimeSplit } from './stats.ts';
 
+export type SpreadPriceResolver = (asset: AssetConfig, entryTimeSec: number) => number;
+
+export const defaultSpreadResolver: SpreadPriceResolver = (asset) =>
+  resolveSpreadCostForAsset(asset).spreadPrice;
+
 export type ResearchBlockName = 'learning' | 'validation';
 
 export interface ResearchTradeRecord {
@@ -324,7 +329,8 @@ function getEmaDir(candles: Candle[], fast = 21, slow = 50): 'BUY' | 'SELL' | 'F
 // ----------------------------------------------------------------------------
 function simulateH1(
   histories: Map<string, Mt5SymbolHistory>,
-  split: ResearchTimeSplit
+  split: ResearchTimeSplit,
+  spreadResolver: SpreadPriceResolver
 ): ResearchTradeRecord[] {
   const trades: ResearchTradeRecord[] = [];
   const name = 'Trend alignment';
@@ -334,7 +340,6 @@ function simulateH1(
     if (D1.length < 50 || H4.length < 50 || H1.length < 50 || M15.length < 50 || M5.length < 20) {
       continue;
     }
-    const spread = resolveSpreadCostForAsset(asset);
     let d1Idx = 0;
     let h4Idx = 0;
     let h1Idx = 0;
@@ -387,7 +392,8 @@ function simulateH1(
 
       const atrM15 = calculateATR(m15Slice, 14);
       const slDist = 1.5 * atrM15;
-      if (!(slDist > spread.spreadPrice && slDist > 0)) continue;
+      const spreadPrice = spreadResolver(asset, scanSec);
+      if (!(slDist > spreadPrice && slDist > 0)) continue;
 
       const direction = pullbackBuy ? 'BUY' : 'SELL';
       const entryPrice = lastM15.close;
@@ -402,7 +408,7 @@ function simulateH1(
         stopLoss,
         takeProfit,
         targetR: 2.0,
-        spreadPrice: spread.spreadPrice,
+        spreadPrice,
         m5Candles: M5,
         startIdx: m5Idx,
         lockStartSec: split.lockedForwardStartSec,
@@ -446,9 +452,18 @@ function simulateMt5FilteredHypothesis(params: {
   histories: Map<string, Mt5SymbolHistory>;
   ratesHistory: Map<string, Candle[]>;
   split: ResearchTimeSplit;
+  spreadResolver: SpreadPriceResolver;
   shouldScanAtTime: (scanSec: number, d1Closed: Candle[], asset: AssetConfig) => boolean;
 }): ResearchTradeRecord[] {
-  const { hypothesisId, hypothesisName, histories, ratesHistory, split, shouldScanAtTime } = params;
+  const {
+    hypothesisId,
+    hypothesisName,
+    histories,
+    ratesHistory,
+    split,
+    spreadResolver,
+    shouldScanAtTime,
+  } = params;
   const trades: ResearchTradeRecord[] = [];
 
   for (const hist of histories.values()) {
@@ -456,7 +471,6 @@ function simulateMt5FilteredHypothesis(params: {
     if (D1.length < 5 || H4.length < 15 || H1.length < 25 || M15.length < 25 || M5.length < 50) {
       continue;
     }
-    const spread = resolveSpreadCostForAsset(asset);
     const firstScanSec = Math.ceil(split.globalStartSec / 1800) * 1800;
 
     let d1Idx = 0;
@@ -485,6 +499,7 @@ function simulateMt5FilteredHypothesis(params: {
       const d1Slice = D1.slice(Math.max(0, d1Idx - 250), d1Idx);
       if (!shouldScanAtTime(scanSec, d1Slice, asset)) continue;
 
+      const spreadPrice = spreadResolver(asset, scanSec);
       const conversionRates = buildConversionRatesAtTime(ratesHistory, rateCursors, scanSec);
 
       const signal = analyzeMT5Signal({
@@ -501,7 +516,7 @@ function simulateMt5FilteredHypothesis(params: {
         accountCurrency: 'USD',
         accountBalance: MT5_ACCOUNT_BALANCE_USD,
         riskPct: MT5_RISK_PCT,
-        spreadPrice: spread.spreadPrice,
+        spreadPrice,
         conversionRates,
         nowMs: scanSec * 1000,
       });
@@ -521,7 +536,7 @@ function simulateMt5FilteredHypothesis(params: {
         stopLoss: signal.stopLoss,
         takeProfit1: signal.takeProfit1,
         rewardRiskTp1: signal.rewardRiskTp1,
-        spreadPrice: spread.spreadPrice,
+        spreadPrice,
         m5Candles: M5,
         startIdx: m5Idx,
       });
@@ -570,7 +585,8 @@ function simulateMt5FilteredHypothesis(params: {
 // ----------------------------------------------------------------------------
 function simulateH5(
   histories: Map<string, Mt5SymbolHistory>,
-  split: ResearchTimeSplit
+  split: ResearchTimeSplit,
+  spreadResolver: SpreadPriceResolver
 ): ResearchTradeRecord[] {
   const trades: ResearchTradeRecord[] = [];
   const name = 'Breakout with trend';
@@ -578,7 +594,6 @@ function simulateH5(
   for (const hist of histories.values()) {
     const { asset, D1, H4, H1, M5 } = hist;
     if (D1.length < 3 || H4.length < 50 || H1.length < 25 || M5.length < 20) continue;
-    const spread = resolveSpreadCostForAsset(asset);
 
     let d1Idx = 0;
     let h4Idx = 0;
@@ -609,7 +624,8 @@ function simulateH5(
       const h1Slice = H1.slice(Math.max(0, h1Idx - 200), h1Idx);
       const atrH1 = calculateATR(h1Slice, 14);
       const slDist = 1.0 * atrH1;
-      if (!(slDist > spread.spreadPrice && slDist > 0)) continue;
+      const spreadPrice = spreadResolver(asset, scanSec);
+      if (!(slDist > spreadPrice && slDist > 0)) continue;
 
       const direction = buyBreakout ? 'BUY' : 'SELL';
       const entryPrice = lastH1.close;
@@ -625,7 +641,7 @@ function simulateH5(
         takeProfit,
         targetR: 2.0,
         breakEvenAtR: 1.0,
-        spreadPrice: spread.spreadPrice,
+        spreadPrice,
         m5Candles: M5,
         startIdx: m5Idx,
         lockStartSec: split.lockedForwardStartSec,
@@ -665,7 +681,8 @@ function simulateH5(
 // ----------------------------------------------------------------------------
 function simulateH6(
   histories: Map<string, Mt5SymbolHistory>,
-  split: ResearchTimeSplit
+  split: ResearchTimeSplit,
+  spreadResolver: SpreadPriceResolver
 ): ResearchTradeRecord[] {
   const trades: ResearchTradeRecord[] = [];
   const name = 'Mean reversion';
@@ -673,7 +690,6 @@ function simulateH6(
   for (const hist of histories.values()) {
     const { asset, D1, H1, M5 } = hist;
     if (D1.length < 50 || H1.length < 25 || M5.length < 20) continue;
-    const spread = resolveSpreadCostForAsset(asset);
 
     let d1Idx = 0;
     let m5Idx = 0;
@@ -704,7 +720,8 @@ function simulateH6(
 
       const atrH1 = calculateATR(h1Slice, 14);
       const slDist = 1.5 * atrH1;
-      if (!(slDist > spread.spreadPrice && slDist > 0)) continue;
+      const spreadPrice = spreadResolver(asset, scanSec);
+      if (!(slDist > spreadPrice && slDist > 0)) continue;
 
       const direction = buyReversion ? 'BUY' : 'SELL';
       const entryPrice = lastH1.close;
@@ -719,7 +736,7 @@ function simulateH6(
         stopLoss,
         takeProfit,
         targetR: 1.0,
-        spreadPrice: spread.spreadPrice,
+        spreadPrice,
         m5Candles: M5,
         startIdx: m5Idx,
         lockStartSec: split.lockedForwardStartSec,
@@ -759,7 +776,8 @@ function simulateH6(
 // ----------------------------------------------------------------------------
 function simulateH7(
   histories: Map<string, Mt5SymbolHistory>,
-  split: ResearchTimeSplit
+  split: ResearchTimeSplit,
+  spreadResolver: SpreadPriceResolver
 ): ResearchTradeRecord[] {
   const trades: ResearchTradeRecord[] = [];
   const name = 'Daily trend following';
@@ -767,7 +785,6 @@ function simulateH7(
   for (const hist of histories.values()) {
     const { asset, D1 } = hist;
     if (isSyntheticAsset(asset) || D1.length < 57) continue;
-    const spread = resolveSpreadCostForAsset(asset);
 
     let i = 55;
     while (i < D1.length - 1) {
@@ -795,7 +812,8 @@ function simulateH7(
 
       const atr20 = calculateATR(D1.slice(Math.max(0, i - 60), i + 1), 20);
       const riskUnit = 2.0 * atr20;
-      if (!(riskUnit > spread.spreadPrice && riskUnit > 0)) {
+      const spreadPrice = spreadResolver(asset, entryTimeSec);
+      if (!(riskUnit > spreadPrice && riskUnit > 0)) {
         i++;
         continue;
       }
@@ -803,7 +821,7 @@ function simulateH7(
       const direction: 'BUY' | 'SELL' = buySignal ? 'BUY' : 'SELL';
       const entryPrice = entryBar.close;
       const stopLoss = direction === 'BUY' ? entryPrice - riskUnit : entryPrice + riskUnit;
-      const costR = spread.spreadPrice / riskUnit;
+      const costR = spreadPrice / riskUnit;
 
       let exitIdx = D1.length - 1;
       let exitPrice = D1[exitIdx].close;
@@ -885,7 +903,8 @@ function simulateH7(
 // ----------------------------------------------------------------------------
 function simulateH8(
   histories: Map<string, Mt5SymbolHistory>,
-  split: ResearchTimeSplit
+  split: ResearchTimeSplit,
+  spreadResolver: SpreadPriceResolver
 ): { trades: ResearchTradeRecord[]; selectedRules: H8SelectedHourRule[] } {
   const trades: ResearchTradeRecord[] = [];
   const selectedRules: H8SelectedHourRule[] = [];
@@ -894,7 +913,6 @@ function simulateH8(
   for (const hist of histories.values()) {
     const { asset, H1 } = hist;
     if (H1.length < 40) continue;
-    const spread = resolveSpreadCostForAsset(asset);
 
     // Phase 1: ONLY inspect learning block [globalStartSec, learningEndSec) to pick (symbol, hour)
     const returnsByHour: number[][] = Array.from({ length: 24 }, () => []);
@@ -903,7 +921,8 @@ function simulateH8(
       if (bar.time < split.globalStartSec) continue;
       if (bar.time + 3600 > split.learningEndSec) break;
       const priorAtr = calculateATR(H1.slice(Math.max(0, i - 60), i), 14);
-      if (!(priorAtr > spread.spreadPrice && priorAtr > 0)) continue;
+      const spreadPrice = spreadResolver(asset, bar.time);
+      if (!(priorAtr > spreadPrice && priorAtr > 0)) continue;
       const h = new Date(bar.time * 1000).getUTCHours();
       returnsByHour[h].push((bar.close - bar.open) / priorAtr);
     }
@@ -945,14 +964,15 @@ function simulateH8(
       if (!direction) continue;
 
       const priorAtr = calculateATR(H1.slice(Math.max(0, i - 60), i), 14);
-      if (!(priorAtr > spread.spreadPrice && priorAtr > 0)) continue;
+      const spreadPrice = spreadResolver(asset, entryTimeSec);
+      if (!(priorAtr > spreadPrice && priorAtr > 0)) continue;
 
       const block = assignBlock(entryTimeSec, split);
       if (!block) continue;
 
       const move = direction === 'BUY' ? bar.close - bar.open : bar.open - bar.close;
       const grossR = move / priorAtr;
-      const costR = spread.spreadPrice / priorAtr;
+      const costR = spreadPrice / priorAtr;
       const netR = grossR - costR;
 
       trades.push({
@@ -994,18 +1014,50 @@ export function assertNoLockedForwardLeakage(
   }
 }
 
+function buildDukaResearchTimeSplit(startSec: number, endSec: number): ResearchTimeSplit {
+  if (!(endSec > startSec)) {
+    throw new Error(`Invalid Dukascopy date window: start=${startSec}, end=${endSec}`);
+  }
+  const span = endSec - startSec;
+  const midpointSec = Math.floor(startSec + 0.5 * span);
+  return {
+    globalStartSec: startSec,
+    learningEndSec: midpointSec,
+    validationEndSec: endSec,
+    lockedForwardStartSec: endSec,
+    lockedForwardEndSec: endSec,
+    globalStartIso: new Date(startSec * 1000).toISOString(),
+    learningEndIso: new Date(midpointSec * 1000).toISOString(),
+    validationEndIso: new Date(endSec * 1000).toISOString(),
+    lockedForwardStartIso: new Date(endSec * 1000).toISOString(),
+    lockedForwardEndIso: new Date(endSec * 1000).toISOString(),
+    totalDays: span / 86400,
+    learningDays: (midpointSec - startSec) / 86400,
+    validationDays: (endSec - midpointSec) / 86400,
+    lockedForwardDays: 0,
+  };
+}
+
 export function runAllPreRegisteredHypotheses(params: {
   histories: Map<string, Mt5SymbolHistory>;
   m5RatesMap: Map<string, Candle[]>;
+  spreadResolver?: SpreadPriceResolver;
+  mode?: 'r1_deriv' | 'duka_oos';
+  dukaWindow?: { startSec: number; endSec: number };
 }): ResearchSimulationOutput {
-  const timeSplit = computeCommonResearchTimeSplit(params.histories);
+  const spreadResolver = params.spreadResolver ?? defaultSpreadResolver;
+  const timeSplit =
+    params.mode === 'duka_oos' && params.dukaWindow
+      ? buildDukaResearchTimeSplit(params.dukaWindow.startSec, params.dukaWindow.endSec)
+      : computeCommonResearchTimeSplit(params.histories);
+
   const { truncatedHistories, truncatedRatesMap } = truncateHistoriesBeforeLock(
     params.histories,
     params.m5RatesMap,
     timeSplit.lockedForwardStartSec
   );
 
-  const h1Trades = simulateH1(truncatedHistories, timeSplit);
+  const h1Trades = simulateH1(truncatedHistories, timeSplit, spreadResolver);
 
   const h2Trades = simulateMt5FilteredHypothesis({
     hypothesisId: 'H2',
@@ -1013,6 +1065,7 @@ export function runAllPreRegisteredHypotheses(params: {
     histories: truncatedHistories,
     ratesHistory: truncatedRatesMap,
     split: timeSplit,
+    spreadResolver,
     shouldScanAtTime: (scanSec) => {
       const hour = new Date(scanSec * 1000).getUTCHours();
       return hour >= 12 && hour < 16;
@@ -1025,6 +1078,7 @@ export function runAllPreRegisteredHypotheses(params: {
     histories: truncatedHistories,
     ratesHistory: truncatedRatesMap,
     split: timeSplit,
+    spreadResolver,
     shouldScanAtTime: (scanSec) => {
       const hour = new Date(scanSec * 1000).getUTCHours();
       if (hour < 7 || hour >= 21) return false;
@@ -1038,6 +1092,7 @@ export function runAllPreRegisteredHypotheses(params: {
     histories: truncatedHistories,
     ratesHistory: truncatedRatesMap,
     split: timeSplit,
+    spreadResolver,
     shouldScanAtTime: (scanSec, d1Closed, asset) => {
       const hour = new Date(scanSec * 1000).getUTCHours();
       if (hour < 7 || hour >= 21) return false;
@@ -1047,10 +1102,10 @@ export function runAllPreRegisteredHypotheses(params: {
     },
   });
 
-  const h5Trades = simulateH5(truncatedHistories, timeSplit);
-  const h6Trades = simulateH6(truncatedHistories, timeSplit);
-  const h7Trades = simulateH7(truncatedHistories, timeSplit);
-  const h8Result = simulateH8(truncatedHistories, timeSplit);
+  const h5Trades = simulateH5(truncatedHistories, timeSplit, spreadResolver);
+  const h6Trades = simulateH6(truncatedHistories, timeSplit, spreadResolver);
+  const h7Trades = simulateH7(truncatedHistories, timeSplit, spreadResolver);
+  const h8Result = simulateH8(truncatedHistories, timeSplit, spreadResolver);
 
   const tradesByHypothesis: Record<HypothesisId, ResearchTradeRecord[]> = {
     H1: h1Trades,

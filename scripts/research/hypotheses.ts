@@ -5,6 +5,9 @@
  * any simulation result is computed. Parameters are FIXED (no grid search, no tuning).
  */
 
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+
 export type HypothesisId = 'H1' | 'H2' | 'H3' | 'H4' | 'H5' | 'H6' | 'H7' | 'H8';
 
 export interface PreRegisteredHypothesis {
@@ -170,4 +173,90 @@ export function isNearFixedWeekdayReleaseUtc(epochSec: number, radiusMinutes = 3
     }
   }
   return false;
+}
+
+/**
+ * Frozen SHA-256 of PRE_REGISTERED_HYPOTHESES + H3_RELEASE_MINUTES_UTC from Stage R1.
+ * Any modification to any hypothesis parameter will change computeHypothesesParamHash()
+ * and cause Stage R3 (--dataset duka) to fail immediately.
+ */
+export const R1_REGISTERED_PARAM_HASH =
+  'b6b117aea3e3b626136d935f55fda15320840faf8e4a2abe10cdbbdd74c67dd7';
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const keys = Object.keys(obj).sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJson(obj[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
+
+export function computeHypothesesParamHash(
+  hypotheses: readonly PreRegisteredHypothesis[] = PRE_REGISTERED_HYPOTHESES,
+  h3ReleaseMinutesUtc: readonly number[] = H3_RELEASE_MINUTES_UTC
+): string {
+  const payload = {
+    hypotheses: hypotheses.map((h) => ({
+      id: h.id,
+      parameters: h.parameters,
+      decisionCadenceSec: h.decisionCadenceSec,
+    })),
+    h3ReleaseMinutesUtc,
+  };
+  return createHash('sha256').update(canonicalJson(payload)).digest('hex');
+}
+
+export function extractParamHashFromReportMarkdown(markdown: string): string | null {
+  const match = markdown.match(
+    /^(?:Pre-registered parameter hash \(SHA-256\)|Parameters SHA-256):\s*`?([a-f0-9]{64})`?\s*$/im
+  );
+  return match ? match[1].toLowerCase() : null;
+}
+
+export function assertDukaParameterIntegrity(params: {
+  r1ReportPath: string;
+  hypotheses?: readonly PreRegisteredHypothesis[];
+  h3ReleaseMinutesUtc?: readonly number[];
+}): {
+  computedHash: string;
+  recordedHash: string;
+  r1ReportMarkdown: string;
+} {
+  const computedHash = computeHypothesesParamHash(
+    params.hypotheses,
+    params.h3ReleaseMinutesUtc
+  );
+  console.log(`Pre-registered parameter hash (SHA-256): ${computedHash}`);
+
+  if (computedHash !== R1_REGISTERED_PARAM_HASH) {
+    throw new Error(
+      `Pre-registered parameter hash mismatch vs frozen R1 registry: expected ${R1_REGISTERED_PARAM_HASH}, computed ${computedHash}. Refusing to run out-of-sample test after parameter changes.`
+    );
+  }
+
+  if (!existsSync(params.r1ReportPath)) {
+    throw new Error(
+      `Missing R1 report at ${params.r1ReportPath}. Ensure the R1 report exists and records "Pre-registered parameter hash (SHA-256): ${computedHash}" before running --dataset duka.`
+    );
+  }
+
+  const r1ReportMarkdown = readFileSync(params.r1ReportPath, 'utf8');
+  const recordedHash = extractParamHashFromReportMarkdown(r1ReportMarkdown);
+  if (!recordedHash) {
+    throw new Error(
+      `R1 report at ${params.r1ReportPath} does not contain a "Pre-registered parameter hash (SHA-256): <hash>" line.`
+    );
+  }
+
+  if (recordedHash !== computedHash) {
+    throw new Error(
+      `Pre-registered parameter hash mismatch vs ${params.r1ReportPath}: report recorded ${recordedHash}, current code computed ${computedHash}.`
+    );
+  }
+
+  return { computedHash, recordedHash, r1ReportMarkdown };
 }

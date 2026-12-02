@@ -25,6 +25,8 @@ pulsetrade.sqlite-journal
 *.db
 # Local research data and reports (project ROOT only, not src/data)
 /data/
+/data/dukascopy-raw/
+/data/cache-duka/
 /reports/*.csv
 
 # Vercel

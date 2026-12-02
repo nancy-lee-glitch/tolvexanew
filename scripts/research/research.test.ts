@@ -1,11 +1,15 @@
 /**
- * scripts/research/research.test.ts — Verification Tests for Stage R1 Research Harness
+ * scripts/research/research.test.ts — Verification Tests for Stage R1 & R3 Research Harness
  */
 
 import { strict as assert } from 'node:assert';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   BONFERRONI_ALPHA,
   computeHypothesisBlockStats,
+  computePooledSummaryStats,
   evaluateSurvival,
   splitTimeRange,
   studentTOneSidedCritical,
@@ -15,7 +19,25 @@ import {
   assertNoLockedForwardLeakage,
   runAllPreRegisteredHypotheses,
 } from './simulator.ts';
-import { buildResearchMarkdownReport, buildResearchSummaries, buildResearchTradesCsv } from './report.ts';
+import {
+  buildResearchMarkdownReport,
+  buildResearchSummaries,
+  buildResearchTradesCsv,
+  parseR1ValidationMetrics,
+} from './report.ts';
+import {
+  PRE_REGISTERED_HYPOTHESES,
+  R1_REGISTERED_PARAM_HASH,
+  assertDukaParameterIntegrity,
+  computeHypothesesParamHash,
+} from './hypotheses.ts';
+import {
+  DUKA_TEST_END_SEC,
+  DUKA_TEST_START_SEC,
+  createDukaSpreadResolver,
+  loadDukascopyResearchUniverseAndHistories,
+} from './cacheLoader.ts';
+import { parseResearchCliArgs, runResearchCli } from './index.ts';
 import type { Candle } from '../../src/utils/engines/types.ts';
 import type { Mt5SymbolHistory } from '../backtest-real.ts';
 
@@ -152,6 +174,7 @@ function makeSyntheticCandles(
   });
   const csv = buildResearchTradesCsv(sim);
 
+  assert.ok(md.includes(`Pre-registered parameter hash (SHA-256): ${R1_REGISTERED_PARAM_HASH}`));
   assert.ok(md.includes('These results are historical and do not predict future performance.'));
   assert.ok(md.includes('covers only about one year'));
   assert.ok(md.includes('## Ideas for a future pre-registered round'));
@@ -160,4 +183,258 @@ function makeSyntheticCandles(
   assert.ok(csv.startsWith('hypothesis_id,hypothesis_name,block,symbol,'));
 }
 
-console.log('PASS: All Stage R1 research harness tests passed.');
+// 6. Stage R3: Parameter hash stability & tamper failure
+{
+  const h = computeHypothesesParamHash();
+  assert.equal(h, R1_REGISTERED_PARAM_HASH);
+
+  const altered = PRE_REGISTERED_HYPOTHESES.map((item) =>
+    item.id === 'H1'
+      ? { ...item, parameters: { ...item.parameters, targetR: 2.1 } }
+      : item
+  );
+  const alteredHash = computeHypothesesParamHash(altered);
+  assert.notEqual(alteredHash, R1_REGISTERED_PARAM_HASH);
+
+  const tmpDir = mkdtempSync(join(tmpdir(), 'tickvere-r3-hash-'));
+  try {
+    const r1ReportPath = join(tmpDir, 'research-2026-11-30.md');
+    writeFileSync(
+      r1ReportPath,
+      `# Stage R1\nPre-registered parameter hash (SHA-256): ${R1_REGISTERED_PARAM_HASH}\n`,
+      'utf8'
+    );
+
+    assert.throws(
+      () =>
+        assertDukaParameterIntegrity({
+          r1ReportPath,
+          hypotheses: altered,
+        }),
+      /mismatch/i
+    );
+
+    const tamperedReportPath = join(tmpDir, 'tampered.md');
+    writeFileSync(
+      tamperedReportPath,
+      `# Stage R1\nPre-registered parameter hash (SHA-256): ${'0'.repeat(64)}\n`,
+      'utf8'
+    );
+    assert.throws(
+      () => assertDukaParameterIntegrity({ r1ReportPath: tamperedReportPath }),
+      /mismatch/i
+    );
+
+    const missingLinePath = join(tmpDir, 'no-hash.md');
+    writeFileSync(missingLinePath, `# Stage R1\nNo hash here\n`, 'utf8');
+    assert.throws(
+      () => assertDukaParameterIntegrity({ r1ReportPath: missingLinePath }),
+      /does not contain/i
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+}
+
+// 7. Stage R3: Pooled stats formula matches exact concatenated array stats
+{
+  const a = [1.2, -1.0, 0.5, 2.0, -1.0, 0.8];
+  const b = [-1.0, 1.5, 0.3, -1.0, 1.9, 0.2, -0.4];
+  const statsA = computeHypothesisBlockStats(a, 8);
+  const statsB = computeHypothesisBlockStats(b, 8);
+  const exactPooled = computeHypothesisBlockStats([...a, ...b], 8);
+  const algPooled = computePooledSummaryStats(
+    {
+      trades: statsA.trades,
+      wins: statsA.wins,
+      avgR: statsA.avgR,
+      totalR: statsA.totalR,
+      sdR: statsA.sdR,
+    },
+    {
+      trades: statsB.trades,
+      wins: statsB.wins,
+      avgR: statsB.avgR,
+      totalR: statsB.totalR,
+      sdR: statsB.sdR,
+    },
+    8
+  );
+
+  assert.equal(algPooled.trades, exactPooled.trades);
+  assert.equal(algPooled.wins, exactPooled.wins);
+  assert.ok(Math.abs(algPooled.avgR - exactPooled.avgR) < 1e-10);
+  assert.ok(Math.abs((algPooled.sdR ?? 0) - (exactPooled.sdR ?? 0)) < 1e-10);
+  assert.ok(Math.abs((algPooled.ci95LowR ?? 0) - (exactPooled.ci95LowR ?? 0)) < 1e-10);
+  assert.ok(Math.abs((algPooled.pValueOneSided ?? 0) - (exactPooled.pValueOneSided ?? 0)) < 1e-10);
+}
+
+// 8. Stage R3: CLI args parsing & end-to-end --dataset duka offline fixture run
+async function runStageR3E2ETest(): Promise<void> {
+  const cli = parseResearchCliArgs(['--dataset', 'duka']);
+  assert.equal(cli.dataset, 'duka');
+  assert.throws(() => parseResearchCliArgs(['--dataset=invalid']), /Invalid --dataset/);
+
+  const tmpRoot = mkdtempSync(join(tmpdir(), 'tickvere-r3-e2e-'));
+  try {
+    const dukaDir = join(tmpRoot, 'cache-duka');
+    const reportsDir = join(tmpRoot, 'reports');
+    mkdirSync(dukaDir, { recursive: true });
+    mkdirSync(reportsDir, { recursive: true });
+
+    // Create 2023-11-24 .. 2026-10-01 candles (deliberately including overlap + locked period
+    // to assert those timestamps are NEVER included in loaded histories or trades).
+    const totalDaysWithOverlap = 820; // ~2.25 years starting 2023-11-24
+    const makeSeries = (stepSec: number) =>
+      makeSyntheticCandles(
+        DUKA_TEST_START_SEC,
+        stepSec,
+        Math.floor((totalDaysWithOverlap * 86400) / stepSec),
+        0.00005
+      );
+
+    const d1 = makeSeries(86400);
+    const h4 = makeSeries(14400);
+    const h1 = makeSeries(3600);
+    const m15 = makeSeries(900);
+    const m5 = makeSeries(300);
+
+    const writeTf = (tf: string, gran: number, candles: Candle[]) => {
+      writeFileSync(
+        join(dukaDir, `frxEURUSD_${tf}.json`),
+        JSON.stringify({
+          symbol: 'frxEURUSD',
+          timeframe: tf,
+          granularitySec: gran,
+          complete: true,
+          targetStartSec: DUKA_TEST_START_SEC,
+          updatedAtIso: new Date().toISOString(),
+          source: 'dukascopy',
+          candles,
+        }),
+        'utf8'
+      );
+    };
+
+    writeTf('D1', 86400, d1);
+    writeTf('H4', 14400, h4);
+    writeTf('H1', 3600, h1);
+    writeTf('M15', 900, m15);
+    writeTf('M5', 300, m5);
+
+    // Hourly UTC spreads fixture (with hour 0 intentionally null to verify fallback)
+    const hourlyUtc = Array.from({ length: 24 }, (_, hourUtc) => ({
+      hourUtc,
+      avgSpreadPrice: hourUtc === 0 ? null : 0.00008 + hourUtc * 0.000002,
+      avgSpreadUnits: hourUtc === 0 ? null : 0.8 + hourUtc * 0.02,
+      sampleCount: hourUtc === 0 ? 0 : 1000,
+    }));
+    writeFileSync(
+      join(dukaDir, 'spreads.json'),
+      JSON.stringify({
+        generatedAtIso: new Date().toISOString(),
+        source: 'dukascopy',
+        fromDate: '2023-11-24',
+        toDate: '2025-11-24',
+        symbols: {
+          frxEURUSD: {
+            symbol: 'frxEURUSD',
+            dukascopyId: 'eurusd',
+            pipSize: 0.0001,
+            unit: 'pips',
+            overallAvgSpreadPrice: 0.00011,
+            overallAvgSpreadUnits: 1.1,
+            sampleCount: 23000,
+            hourlyUtc,
+          },
+        },
+      }),
+      'utf8'
+    );
+
+    // Verify strict time clamping on loadDukascopyResearchUniverseAndHistories
+    const loaded = await loadDukascopyResearchUniverseAndHistories({ dukaDir });
+    const eurHist = loaded.histories.get('frxEURUSD');
+    assert.ok(eurHist, 'frxEURUSD should be loaded');
+    assert.ok(eurHist.D1.every((c) => c.time + 86400 <= DUKA_TEST_END_SEC));
+    assert.ok(eurHist.M5.every((c) => c.time + 300 <= DUKA_TEST_END_SEC));
+
+    // Verify hourly spread resolver + 1.5x stress + null-hour fallback
+    const res1x = createDukaSpreadResolver(loaded.spreadsFile, 1.0);
+    const res15x = createDukaSpreadResolver(loaded.spreadsFile, 1.5);
+    const tsHour12 = Date.UTC(2024, 5, 10, 12, 0, 0) / 1000;
+    const tsHour0 = Date.UTC(2024, 5, 10, 0, 0, 0) / 1000;
+    assert.ok(Math.abs(res1x(eurHist.asset, tsHour12) - (0.00008 + 12 * 0.000002)) < 1e-12);
+    assert.ok(
+      Math.abs(res15x(eurHist.asset, tsHour12) - 1.5 * (0.00008 + 12 * 0.000002)) < 1e-12
+    );
+    assert.ok(Math.abs(res1x(eurHist.asset, tsHour0) - 0.00011) < 1e-12);
+
+    // Build synthetic R1 report with recorded SHA-256 hash & validation table
+    const r1Sim = runAllPreRegisteredHypotheses({
+      histories: loaded.histories,
+      m5RatesMap: loaded.m5RatesMap,
+      mode: 'r1_deriv',
+    });
+    const r1ReportPath = join(reportsDir, 'research-2026-11-30.md');
+    const r1Markdown = buildResearchMarkdownReport({
+      generatedAtIso: '2026-11-30T12:00:00.000Z',
+      sim: r1Sim,
+      summaries: buildResearchSummaries(r1Sim),
+    });
+    writeFileSync(r1ReportPath, r1Markdown, 'utf8');
+
+    const parsedR1 = parseR1ValidationMetrics({ r1ReportMarkdown: r1Markdown });
+    assert.ok(parsedR1.H1 !== undefined);
+
+    // Execute Stage R3 CLI against fixture directory
+    const { mdPath, csvPath } = await runResearchCli([
+      '--dataset',
+      'duka',
+      '--duka-dir',
+      dukaDir,
+      '--r1-report',
+      r1ReportPath,
+      '--reports-dir',
+      reportsDir,
+    ]);
+
+    assert.ok(existsSync(mdPath), 'Dukascopy report markdown should be written');
+    assert.ok(existsSync(csvPath), 'Dukascopy trades CSV should be written');
+
+    const dukaMd = readFileSync(mdPath, 'utf8');
+    const dukaCsv = readFileSync(csvPath, 'utf8');
+
+    assert.ok(dukaMd.includes(`Pre-registered parameter hash (SHA-256): ${R1_REGISTERED_PARAM_HASH}`));
+    assert.ok(dukaMd.includes('These results are historical and do not predict future performance.'));
+    assert.ok(dukaMd.includes('## 2. 1.5x Spread Stress Test Results'));
+    assert.ok(dukaMd.includes('## 5. Pooled Summary: Dukascopy OOS + R1 Validation (INFORMATION-ONLY)'));
+    assert.ok(!/\baccuracy\b/i.test(dukaMd));
+    assert.ok(!/probability of winning/i.test(dukaMd));
+
+    const csvLines = dukaCsv.trim().split('\n');
+    assert.ok(csvLines[0].startsWith('spread_multiplier,hypothesis_id,'));
+    const has1x = csvLines.some((l) => l.startsWith('1.0,'));
+    const has15x = csvLines.some((l) => l.startsWith('1.5,'));
+    assert.ok(has1x && has15x, 'CSV should contain both 1.0 and 1.5 spread multiplier trades');
+
+    // Assert zero trades enter or exit >= 2025-11-24
+    for (let i = 1; i < csvLines.length; i++) {
+      const cols = csvLines[i].split(',');
+      // entry_time_iso & exit_time_iso sit after quoted hypothesis_name; parse ISO strings cleanly
+      const isoMatches = csvLines[i].match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/g) ?? [];
+      assert.equal(isoMatches.length, 2, `Expected 2 ISO timestamps in CSV line: ${csvLines[i]}`);
+      const entrySec = Math.floor(Date.parse(isoMatches[0]) / 1000);
+      const exitSec = Math.floor(Date.parse(isoMatches[1]) / 1000);
+      assert.ok(entrySec >= DUKA_TEST_START_SEC && entrySec < DUKA_TEST_END_SEC);
+      assert.ok(exitSec <= DUKA_TEST_END_SEC);
+      void cols;
+    }
+  } finally {
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+await runStageR3E2ETest();
+
+console.log('PASS: All Stage R1 & R3 research harness tests passed.');

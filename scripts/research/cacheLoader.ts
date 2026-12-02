@@ -5,22 +5,40 @@
  * Only downloads from Deriv WebSocket when a required cache file is missing (~1 year lookback).
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import {
   DERIV_WS_URL,
   DerivHistoryClient,
   MT5_TIMEFRAME_SPECS,
   PAGE_COUNT,
+  resolveSpreadCostForAsset,
   selectUniverseFromActiveSymbols,
   type ActiveSymbolRaw,
   type Mt5SymbolHistory,
 } from '../backtest-real.ts';
+import {
+  REQUESTED_INSTRUMENTS,
+  type SymbolSpreadSummary,
+} from '../data/download-dukascopy.ts';
+import { resolveAssetPipSpec } from '../../src/utils/instrumentMeta.ts';
 import type { Candle } from '../../src/utils/engines/types.ts';
 import type { AssetConfig } from '../../src/types.ts';
 
 const CACHE_DIR = resolve(process.cwd(), 'data/cache');
+const DUKA_CACHE_DIR = resolve(process.cwd(), 'data/cache-duka');
 const ONE_YEAR_LOOKBACK_SEC = 365 * 86400;
+
+export const DUKA_TEST_START_SEC = Math.floor(Date.UTC(2023, 10, 24, 0, 0, 0) / 1000);
+export const DUKA_TEST_END_SEC = Math.floor(Date.UTC(2025, 10, 24, 0, 0, 0) / 1000);
+
+export interface DukaSpreadsFile {
+  generatedAtIso: string;
+  source: string;
+  fromDate: string;
+  toDate: string;
+  symbols: Record<string, SymbolSpreadSummary>;
+}
 
 interface CandleCacheFile {
   symbol: string;
@@ -257,6 +275,187 @@ export async function loadResearchUniverseAndHistories(): Promise<{
       (client as DerivHistoryClient).close();
     }
   }
+}
+
+function buildAssetConfigForDukaSymbol(symbol: string): AssetConfig {
+  const known = REQUESTED_INSTRUMENTS.find((item) => item.derivSymbol === symbol);
+  if (known) {
+    const pipSpec = resolveAssetPipSpec({
+      symbol: known.derivSymbol,
+      name: known.displayName,
+      type: known.assetType,
+    });
+    return {
+      symbol: known.derivSymbol,
+      name: known.displayName,
+      type: known.assetType,
+      decimals: pipSpec.decimals,
+      pipSize: pipSpec.pipSize,
+      tickSize: pipSpec.tickSize,
+      distanceUnit: pipSpec.distanceUnit,
+    };
+  }
+
+  let inferredType: AssetConfig['type'] = 'INDEX';
+  if (symbol === 'frxXAUUSD' || symbol === 'frxXAGUSD') inferredType = 'COMMODITY';
+  else if (symbol.startsWith('frx')) inferredType = 'FOREX';
+  else if (symbol.startsWith('cry')) inferredType = 'CRYPTO';
+
+  const pipSpec = resolveAssetPipSpec({
+    symbol,
+    name: symbol,
+    type: inferredType,
+  });
+  return {
+    symbol,
+    name: symbol,
+    type: inferredType,
+    decimals: pipSpec.decimals,
+    pipSize: pipSpec.pipSize,
+    tickSize: pipSpec.tickSize,
+    distanceUnit: pipSpec.distanceUnit,
+  };
+}
+
+function readDukaTimeframeCandles(
+  dukaDir: string,
+  symbol: string,
+  tfLabel: string,
+  granularitySec: number,
+  startSec: number,
+  endSec: number
+): Candle[] {
+  const filePath = resolve(dukaDir, `${symbol}_${tfLabel}.json`);
+  if (!existsSync(filePath)) return [];
+  const parsed = JSON.parse(readFileSync(filePath, 'utf8')) as CandleCacheFile;
+  if (!Array.isArray(parsed?.candles)) return [];
+  // Strictly clamp to [startSec, endSec) so overlap (2025-11-24+) and locked R1 (2026-09-12+) are NEVER read
+  return dedupeAndSortCandles(parsed.candles).filter(
+    (c) => c.time >= startSec && c.time + granularitySec <= endSec
+  );
+}
+
+export async function loadDukascopyResearchUniverseAndHistories(options?: {
+  dukaDir?: string;
+  startSec?: number;
+  endSec?: number;
+}): Promise<{
+  assets: AssetConfig[];
+  histories: Map<string, Mt5SymbolHistory>;
+  m5RatesMap: Map<string, Candle[]>;
+  spreadsFile: DukaSpreadsFile;
+}> {
+  const dukaDir = options?.dukaDir ? resolve(options.dukaDir) : DUKA_CACHE_DIR;
+  const startSec = options?.startSec ?? DUKA_TEST_START_SEC;
+  const endSec = options?.endSec ?? DUKA_TEST_END_SEC;
+
+  if (!existsSync(dukaDir)) {
+    throw new Error(
+      `Dukascopy cache directory not found at ${dukaDir}. Run "npm run data:duka" first.`
+    );
+  }
+
+  const spreadsPath = resolve(dukaDir, 'spreads.json');
+  if (!existsSync(spreadsPath)) {
+    throw new Error(
+      `Missing measured hourly spread file at ${spreadsPath}. Run "npm run data:duka" first.`
+    );
+  }
+  const spreadsFile = JSON.parse(readFileSync(spreadsPath, 'utf8')) as DukaSpreadsFile;
+  if (!spreadsFile || typeof spreadsFile.symbols !== 'object') {
+    throw new Error(`Invalid spreads.json structure at ${spreadsPath}.`);
+  }
+
+  // Discover symbols present in data/cache-duka in canonical order
+  const files = readdirSync(dukaDir);
+  const discovered = new Set<string>();
+  for (const fname of files) {
+    const m = fname.match(/^(.+)_(D1|H4|H1|M15|M5)\.json$/);
+    if (m) discovered.add(m[1]);
+  }
+
+  const orderedSymbols: string[] = [];
+  for (const item of REQUESTED_INSTRUMENTS) {
+    if (discovered.has(item.derivSymbol)) {
+      orderedSymbols.push(item.derivSymbol);
+    }
+  }
+  for (const sym of Array.from(discovered).sort()) {
+    if (!orderedSymbols.includes(sym)) orderedSymbols.push(sym);
+  }
+
+  if (orderedSymbols.length === 0) {
+    throw new Error(`No Dukascopy candle files (*_H1.json, etc.) found in ${dukaDir}.`);
+  }
+
+  const assets: AssetConfig[] = [];
+  const histories = new Map<string, Mt5SymbolHistory>();
+  const m5RatesMap = new Map<string, Candle[]>();
+
+  for (const symbol of orderedSymbols) {
+    const asset = buildAssetConfigForDukaSymbol(symbol);
+    const D1 = readDukaTimeframeCandles(dukaDir, symbol, 'D1', 86400, startSec, endSec);
+    const H4 = readDukaTimeframeCandles(dukaDir, symbol, 'H4', 14400, startSec, endSec);
+    const H1 = readDukaTimeframeCandles(dukaDir, symbol, 'H1', 3600, startSec, endSec);
+    const M15 = readDukaTimeframeCandles(dukaDir, symbol, 'M15', 900, startSec, endSec);
+    const M5 = readDukaTimeframeCandles(dukaDir, symbol, 'M5', 300, startSec, endSec);
+
+    if (D1.length === 0 || H1.length === 0 || M5.length === 0) {
+      console.warn(`[cache-duka] Skipping ${symbol}: insufficient candles inside test range.`);
+      continue;
+    }
+
+    console.log(
+      `[cache-duka] ${shortSym(symbol)}: D1=${D1.length}, H4=${H4.length}, H1=${H1.length}, M15=${M15.length}, M5=${M5.length}`
+    );
+    assets.push(asset);
+    histories.set(symbol, { asset, D1, H4, H1, M15, M5 });
+    if (asset.type === 'FOREX') {
+      m5RatesMap.set(symbol, M5);
+    }
+  }
+
+  if (assets.length === 0) {
+    throw new Error(
+      `No symbols in ${dukaDir} had candles inside [${new Date(startSec * 1000).toISOString().slice(0, 10)}, ${new Date(endSec * 1000).toISOString().slice(0, 10)}).`
+    );
+  }
+
+  return { assets, histories, m5RatesMap, spreadsFile };
+}
+
+export function createDukaSpreadResolver(
+  spreadsFile: DukaSpreadsFile,
+  spreadMultiplier = 1.0
+): (asset: AssetConfig, entryTimeSec: number) => number {
+  if (!(spreadMultiplier > 0 && Number.isFinite(spreadMultiplier))) {
+    throw new Error(`Invalid spreadMultiplier: ${spreadMultiplier}`);
+  }
+  return (asset: AssetConfig, entryTimeSec: number): number => {
+    const symSpreads = spreadsFile.symbols?.[asset.symbol];
+    if (symSpreads) {
+      const hourUtc = new Date(entryTimeSec * 1000).getUTCHours();
+      const bucket =
+        symSpreads.hourlyUtc?.find((b) => b.hourUtc === hourUtc) ??
+        symSpreads.hourlyUtc?.[hourUtc];
+      if (
+        bucket &&
+        typeof bucket.avgSpreadPrice === 'number' &&
+        Number.isFinite(bucket.avgSpreadPrice) &&
+        bucket.avgSpreadPrice >= 0
+      ) {
+        return bucket.avgSpreadPrice * spreadMultiplier;
+      }
+      if (
+        typeof symSpreads.overallAvgSpreadPrice === 'number' &&
+        Number.isFinite(symSpreads.overallAvgSpreadPrice) &&
+        symSpreads.overallAvgSpreadPrice >= 0
+      ) {
+        return symSpreads.overallAvgSpreadPrice * spreadMultiplier;
+      }
+    }
+    return resolveSpreadCostForAsset(asset).spreadPrice * spreadMultiplier;
+  };
 }
 
 export { MT5_TIMEFRAME_SPECS };

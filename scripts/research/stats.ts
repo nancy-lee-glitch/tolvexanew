@@ -363,3 +363,123 @@ export function evaluateSurvival(params: {
     failureReasons,
   };
 }
+
+export interface GroupSummaryInput {
+  trades: number;
+  wins: number;
+  avgR: number;
+  totalR: number;
+  sdR: number | null;
+}
+
+export interface PooledBlockStats {
+  trades: number;
+  wins: number;
+  losses: number;
+  winRatePct: number;
+  avgR: number;
+  totalR: number;
+  sdR: number | null;
+  seR: number | null;
+  ci95LowR: number | null;
+  ci95HighR: number | null;
+  tStat: number | null;
+  pValueOneSided: number | null;
+  passesBonferroni: boolean;
+}
+
+export function computePooledSummaryStats(
+  groupA: GroupSummaryInput,
+  groupB: GroupSummaryInput,
+  numHypotheses = NUM_HYPOTHESES
+): PooledBlockStats {
+  const n1 = Math.max(0, groupA.trades);
+  const n2 = Math.max(0, groupB.trades);
+  const n = n1 + n2;
+
+  if (n === 0) {
+    return {
+      trades: 0,
+      wins: 0,
+      losses: 0,
+      winRatePct: 0,
+      avgR: 0,
+      totalR: 0,
+      sdR: null,
+      seR: null,
+      ci95LowR: null,
+      ci95HighR: null,
+      tStat: null,
+      pValueOneSided: null,
+      passesBonferroni: false,
+    };
+  }
+
+  const wins = groupA.wins + groupB.wins;
+  const totalR = groupA.totalR + groupB.totalR;
+  const avgR = totalR / n;
+  const winRatePct = parseFloat(((wins / n) * 100).toFixed(2));
+
+  if (n < 2 || (n1 >= 2 && groupA.sdR === null) || (n2 >= 2 && groupB.sdR === null)) {
+    return {
+      trades: n,
+      wins,
+      losses: n - wins,
+      winRatePct,
+      avgR,
+      totalR,
+      sdR: null,
+      seR: null,
+      ci95LowR: null,
+      ci95HighR: null,
+      tStat: null,
+      pValueOneSided: null,
+      passesBonferroni: false,
+    };
+  }
+
+  const ssWithinA = n1 >= 2 && groupA.sdR !== null ? (n1 - 1) * groupA.sdR * groupA.sdR : 0;
+  const ssWithinB = n2 >= 2 && groupB.sdR !== null ? (n2 - 1) * groupB.sdR * groupB.sdR : 0;
+  const ssBetweenA = n1 > 0 ? n1 * (groupA.avgR - avgR) * (groupA.avgR - avgR) : 0;
+  const ssBetweenB = n2 > 0 ? n2 * (groupB.avgR - avgR) * (groupB.avgR - avgR) : 0;
+
+  const df = n - 1;
+  const sdR = Math.sqrt((ssWithinA + ssWithinB + ssBetweenA + ssBetweenB) / df);
+  const seR = sdR / Math.sqrt(n);
+
+  const t95TwoSided = studentTOneSidedCritical(df, 0.025);
+  const ci95LowR = avgR - t95TwoSided * seR;
+  const ci95HighR = avgR + t95TwoSided * seR;
+
+  let tStat: number | null = null;
+  let pValueOneSided: number | null = null;
+  if (seR > 0) {
+    tStat = avgR / seR;
+    pValueOneSided = studentTOneSidedPValue(tStat, df);
+  } else if (avgR > 0) {
+    tStat = Infinity;
+    pValueOneSided = 0;
+  } else {
+    tStat = avgR < 0 ? -Infinity : 0;
+    pValueOneSided = avgR < 0 ? 1 : 0.5;
+  }
+
+  const bonfAlpha = FAMILY_ALPHA / Math.max(1, numHypotheses);
+  const passesBonferroni = pValueOneSided !== null && pValueOneSided < bonfAlpha;
+
+  return {
+    trades: n,
+    wins,
+    losses: n - wins,
+    winRatePct,
+    avgR,
+    totalR,
+    sdR,
+    seR,
+    ci95LowR,
+    ci95HighR,
+    tStat,
+    pValueOneSided,
+    passesBonferroni,
+  };
+}
