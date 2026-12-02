@@ -38,6 +38,7 @@ import {
   loadDukascopyResearchUniverseAndHistories,
 } from './cacheLoader.ts';
 import { parseResearchCliArgs, runResearchCli } from './index.ts';
+import { ResearchSummarySchema } from '../../src/utils/testResultsSchema.ts';
 import type { Candle } from '../../src/utils/engines/types.ts';
 import type { Mt5SymbolHistory } from '../backtest-real.ts';
 
@@ -388,7 +389,7 @@ async function runStageR3E2ETest(): Promise<void> {
     assert.ok(parsedR1.H1 !== undefined);
 
     // Execute Stage R3 CLI against fixture directory
-    const { mdPath, csvPath } = await runResearchCli([
+    const { mdPath, csvPath, summaryPath } = await runResearchCli([
       '--dataset',
       'duka',
       '--duka-dir',
@@ -401,6 +402,13 @@ async function runStageR3E2ETest(): Promise<void> {
 
     assert.ok(existsSync(mdPath), 'Dukascopy report markdown should be written');
     assert.ok(existsSync(csvPath), 'Dukascopy trades CSV should be written');
+    assert.ok(existsSync(summaryPath), 'Dukascopy summary JSON should be written');
+
+    const parsedSummary = ResearchSummarySchema.parse(
+      JSON.parse(readFileSync(summaryPath, 'utf8'))
+    );
+    assert.equal(parsedSummary.hypotheses.length, 8);
+    assert.ok(!('trades' in (parsedSummary as Record<string, unknown>)), 'No raw trades array allowed at top level');
 
     const dukaMd = readFileSync(mdPath, 'utf8');
     const dukaCsv = readFileSync(csvPath, 'utf8');

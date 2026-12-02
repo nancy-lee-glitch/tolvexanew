@@ -171,6 +171,9 @@ export interface UserTradingProfile {
   leverage: number;
   brokerSpreadPips: number;
   contractSizeOverrides: Record<string, number>;
+  dailyLossLimitCount?: number | null;
+  dailyLossLimitUsd?: number | null;
+  lossStreakBreak?: number | null;
 }
 
 export interface MT5TradeParameters {
@@ -446,6 +449,7 @@ export interface UserProfile {
   vip_hours_left: number;
   vip_seconds_left: number;
   trading_profile?: UserTradingProfile;
+  lessons_read?: string[];
 }
 
 export interface BlogArticle {
@@ -544,9 +548,12 @@ export type PageView =
   | 'pricing'
   | 'admin'
   | 'performance'
+  | 'results'
   | 'terms'
   | 'privacy'
   | 'risk'
   | 'cookies';
+
+export type CockpitTab = 'briefing' | 'scanner' | 'risk' | 'journal' | 'learn';
 
 export type AuthModalMode = 'login' | 'register' | 'profile' | 'redeem-vip' | 'forgot-password' | 'reset-password' | null;

@@ -45,6 +45,7 @@ export interface ConditionReason {
 
 export interface ConditionsUserState {
   consecutiveLosses?: number;
+  lossStreakBreak?: number | null;
   dailyLossesCount?: number;
   dailyLossLimitCount?: number | null;
   dailyLossUsd?: number;
@@ -459,11 +460,18 @@ export function assessConditions(input: AssessConditionsInput): ConditionsAssess
 
   // 6. User consecutive losses & daily loss limit
   const consecutiveLosses = Math.max(0, Number(input.userState?.consecutiveLosses ?? 0));
-  if (consecutiveLosses >= cfg.maxConsecutiveLosses) {
+  const userStreakBreak = input.userState?.lossStreakBreak;
+  const effectiveMaxConsecutive =
+    typeof userStreakBreak === 'number' &&
+    Number.isFinite(userStreakBreak) &&
+    userStreakBreak >= 1
+      ? Math.min(20, Math.round(userStreakBreak))
+      : cfg.maxConsecutiveLosses;
+  if (consecutiveLosses >= effectiveMaxConsecutive) {
     pushReason(
       'CONSECUTIVE_LOSSES',
       'NOT_ADVISED',
-      `${consecutiveLosses} consecutive losses recorded. Pause before scanning again.`
+      `${consecutiveLosses} consecutive losses recorded (limit ${effectiveMaxConsecutive}). Pause before scanning again.`
     );
   }
 

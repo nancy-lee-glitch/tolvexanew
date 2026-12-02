@@ -20,7 +20,9 @@ import { runAllPreRegisteredHypotheses } from './simulator.ts';
 import {
   buildDukaResearchMarkdownReport,
   buildDukaResearchSummaries,
+  buildDukaResearchSummaryJson,
   buildDukaResearchTradesCsv,
+  buildR1ResearchSummaryJson,
   buildResearchMarkdownReport,
   buildResearchSummaries,
   buildResearchTradesCsv,
@@ -81,7 +83,7 @@ export function parseResearchCliArgs(argv: string[]): ResearchCliOptions {
 
 export async function runResearchCli(
   argv: string[] = process.argv.slice(2)
-): Promise<{ mdPath: string; csvPath: string }> {
+): Promise<{ mdPath: string; csvPath: string; summaryPath: string }> {
   const options = parseResearchCliArgs(argv);
 
   if (options.dataset === 'duka') {
@@ -149,17 +151,27 @@ export async function runResearchCli(
     });
     const csv = buildDukaResearchTradesCsv(simBaseline, simStress15x);
 
+    const summaryJson = buildDukaResearchSummaryJson({
+      generatedAtIso,
+      simBaseline,
+      simStress15x,
+      summaries,
+    });
+
     mkdirSync(options.reportsDir, { recursive: true });
     const mdPath = resolve(options.reportsDir, `research-duka-${dateTag}.md`);
     const csvPath = resolve(options.reportsDir, `research-duka-trades-${dateTag}.csv`);
+    const summaryPath = resolve(options.reportsDir, `summary-research-duka-${dateTag}.json`);
 
     writeFileSync(mdPath, markdown, 'utf8');
     writeFileSync(csvPath, csv, 'utf8');
+    writeFileSync(summaryPath, JSON.stringify(summaryJson, null, 2) + '\n', 'utf8');
 
     console.log('\n' + markdown);
     console.log(`\nSaved Dukascopy research report: ${mdPath}`);
     console.log(`Saved Dukascopy research trades CSV: ${csvPath}`);
-    return { mdPath, csvPath };
+    console.log(`Saved Dukascopy research summary JSON: ${summaryPath}`);
+    return { mdPath, csvPath, summaryPath };
   }
 
   console.log('============================================================');
@@ -196,17 +208,26 @@ export async function runResearchCli(
   });
   const csv = buildResearchTradesCsv(sim);
 
+  const summaryJson = buildR1ResearchSummaryJson({
+    generatedAtIso,
+    sim,
+    summaries,
+  });
+
   mkdirSync(options.reportsDir, { recursive: true });
   const mdPath = resolve(options.reportsDir, `research-${dateTag}.md`);
   const csvPath = resolve(options.reportsDir, `research-trades-${dateTag}.csv`);
+  const summaryPath = resolve(options.reportsDir, `summary-research-${dateTag}.json`);
 
   writeFileSync(mdPath, markdown, 'utf8');
   writeFileSync(csvPath, csv, 'utf8');
+  writeFileSync(summaryPath, JSON.stringify(summaryJson, null, 2) + '\n', 'utf8');
 
   console.log('\n' + markdown);
   console.log(`\nSaved research report: ${mdPath}`);
   console.log(`Saved research trades CSV: ${csvPath}`);
-  return { mdPath, csvPath };
+  console.log(`Saved research summary JSON: ${summaryPath}`);
+  return { mdPath, csvPath, summaryPath };
 }
 
 const isEntry =

@@ -520,7 +520,7 @@ export function buildResultView(
       sections: ['verdict', 'key_facts', 'why', 'strength', 'breakeven', 'risk', 'more_details'],
       verdict: {
         badge: dir === 'CALL' ? 'CALL ▲' : 'PUT ▼',
-        plainSentence: `Price is more likely to ${dir === 'CALL' ? 'rise' : 'fall'} over the next ${durationPhrase}.`,
+        plainSentence: `Experimental setup points to a ${dir === 'CALL' ? 'rise' : 'fall'} over the next ${durationPhrase} (not a prediction).`,
       },
       keyFacts: {
         expiryLabel: formatExpiryTileLabel(expiryRaw),
@@ -631,8 +631,8 @@ export function buildResultView(
   const plainSentence = isAccountTooSmall
     ? `A ${dir} setup exists, but your account is too small to take it at your risk setting.`
     : orderKind === 'LIMIT'
-    ? `Price bias favors a ${dir} limit pullback on the ${tfUpper} chart.`
-    : `Price bias favors a ${dir} setup on the ${tfUpper} chart.`;
+    ? `Indicators align with a ${dir} limit pullback setup on the ${tfUpper} chart (experimental).`
+    : `Indicators align with a ${dir} setup on the ${tfUpper} chart (experimental).`;
 
   return {
     kind: 'MT5',

@@ -2,6 +2,11 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import type { InstrumentSpec, UserProfile, UserTradingProfile } from '../types.ts';
 import { DEFAULT_INSTRUMENT_SPECS, normalizeSpecKey } from './engines/mt5Engine.ts';
 import type { ChartHistorySignalItem } from './chartOverlays.ts';
+import {
+  validateJournalEntryInput,
+  type JournalEntry,
+  type JournalEntryInput,
+} from './journal.ts';
 
 let supabaseInstance: SupabaseClient | null = null;
 let currentConfigKey = '';
@@ -163,6 +168,9 @@ export const DEFAULT_USER_TRADING_PROFILE: UserTradingProfile = {
   leverage: 100,
   brokerSpreadPips: 1.2,
   contractSizeOverrides: {},
+  dailyLossLimitCount: null,
+  dailyLossLimitUsd: null,
+  lossStreakBreak: null,
 };
 
 function parseTradingProfileFromRow(dbUser?: any): UserTradingProfile {
@@ -177,6 +185,16 @@ function parseTradingProfileFromRow(dbUser?: any): UserTradingProfile {
     dbUser?.contract_size_overrides && typeof dbUser.contract_size_overrides === 'object'
       ? dbUser.contract_size_overrides
       : {};
+
+  const rawDailyCount = dbUser?.daily_loss_limit_count !== null && dbUser?.daily_loss_limit_count !== undefined
+    ? Number(dbUser.daily_loss_limit_count)
+    : NaN;
+  const rawDailyUsd = dbUser?.daily_loss_limit_usd !== null && dbUser?.daily_loss_limit_usd !== undefined
+    ? Number(dbUser.daily_loss_limit_usd)
+    : NaN;
+  const rawStreakBreak = dbUser?.loss_streak_break !== null && dbUser?.loss_streak_break !== undefined
+    ? Number(dbUser.loss_streak_break)
+    : NaN;
 
   return {
     accountCurrency,
@@ -194,6 +212,18 @@ function parseTradingProfileFromRow(dbUser?: any): UserTradingProfile {
         ? rawSpread
         : DEFAULT_USER_TRADING_PROFILE.brokerSpreadPips,
     contractSizeOverrides: rawOverrides,
+    dailyLossLimitCount:
+      Number.isInteger(rawDailyCount) && rawDailyCount >= 1 && rawDailyCount <= 100
+        ? rawDailyCount
+        : null,
+    dailyLossLimitUsd:
+      Number.isFinite(rawDailyUsd) && rawDailyUsd > 0 && rawDailyUsd <= 10_000_000
+        ? parseFloat(rawDailyUsd.toFixed(2))
+        : null,
+    lossStreakBreak:
+      Number.isInteger(rawStreakBreak) && rawStreakBreak >= 1 && rawStreakBreak <= 20
+        ? rawStreakBreak
+        : null,
   };
 }
 
@@ -232,6 +262,10 @@ export function mapToUserProfile(userObj: any, dbUser?: any): UserProfile {
 
   const metadata = userObj?.user_metadata || {};
 
+  const lessonsRead = Array.isArray(dbUser?.lessons_read)
+    ? dbUser.lessons_read.filter((x: unknown): x is string => typeof x === 'string' && x.length > 0)
+    : [];
+
   return {
     id: dbUser?.id || (userObj?.id ? parseInt(String(userObj.id).replace(/\D/g, '').slice(0, 8)) || 1 : 1),
     username: dbUser?.username || metadata.username || email.split('@')[0] || 'Trader',
@@ -244,6 +278,7 @@ export function mapToUserProfile(userObj: any, dbUser?: any): UserProfile {
     vip_hours_left: vipHoursLeft,
     vip_seconds_left: vipSecondsLeft,
     trading_profile: parseTradingProfileFromRow(dbUser),
+    lessons_read: lessonsRead,
   };
 }
 
@@ -630,7 +665,7 @@ export interface MarketEventRow {
 }
 
 const brokerMetaCache = new Map<string, { data: BrokerAssetMeta; fetchedAt: number }>();
-let marketEventsCache: { data: MarketEventRow[]; fetchedAt: number } | null = null;
+let marketEventsCache: { data: MarketEventRow[]; fetchedAt: number; hoursAhead: number } | null = null;
 const META_TTL_MS = 60_000;
 
 /**
@@ -740,12 +775,26 @@ export async function fetchUserTradingProfile(): Promise<UserTradingProfile> {
 
     const { data, error } = await client
       .from('users')
-      .select('account_currency, account_balance, risk_pct, leverage, broker_spread_pips, contract_size_overrides')
+      .select(
+        'account_currency, account_balance, risk_pct, leverage, broker_spread_pips, contract_size_overrides, daily_loss_limit_count, daily_loss_limit_usd, loss_streak_break'
+      )
       .eq('auth_user_id', uid)
       .limit(1)
       .maybeSingle();
 
-    if (error || !data) {
+    if (error) {
+      // Fallback if pre-013 schema columns are absent
+      const { data: legacyData, error: legacyErr } = await client
+        .from('users')
+        .select('account_currency, account_balance, risk_pct, leverage, broker_spread_pips, contract_size_overrides')
+        .eq('auth_user_id', uid)
+        .limit(1)
+        .maybeSingle();
+      if (legacyErr || !legacyData) return { ...DEFAULT_USER_TRADING_PROFILE };
+      return parseTradingProfileFromRow(legacyData);
+    }
+
+    if (!data) {
       return { ...DEFAULT_USER_TRADING_PROFILE };
     }
     return parseTradingProfileFromRow(data);
@@ -854,10 +903,14 @@ export async function saveUserTradingProfile(
 }
 
 /**
- * Fetch upcoming/recent market events within ±2 hours from public.market_events.
+ * Fetch upcoming/recent market events (-2h to +hoursAhead) from public.market_events.
  */
-export async function fetchUpcomingMarketEvents(): Promise<MarketEventRow[]> {
-  if (marketEventsCache && Date.now() - marketEventsCache.fetchedAt < META_TTL_MS) {
+export async function fetchUpcomingMarketEvents(hoursAhead = 24): Promise<MarketEventRow[]> {
+  if (
+    marketEventsCache &&
+    marketEventsCache.hoursAhead >= hoursAhead &&
+    Date.now() - marketEventsCache.fetchedAt < META_TTL_MS
+  ) {
     return marketEventsCache.data;
   }
 
@@ -867,7 +920,7 @@ export async function fetchUpcomingMarketEvents(): Promise<MarketEventRow[]> {
   try {
     const now = Date.now();
     const minIso = new Date(now - 2 * 60 * 60 * 1000).toISOString();
-    const maxIso = new Date(now + 2 * 60 * 60 * 1000).toISOString();
+    const maxIso = new Date(now + Math.max(2, hoursAhead) * 60 * 60 * 1000).toISOString();
 
     const { data, error } = await client
       .from('market_events')
@@ -881,7 +934,7 @@ export async function fetchUpcomingMarketEvents(): Promise<MarketEventRow[]> {
     }
 
     const rows = data as MarketEventRow[];
-    marketEventsCache = { data: rows, fetchedAt: Date.now() };
+    marketEventsCache = { data: rows, fetchedAt: Date.now(), hoursAhead };
     return rows;
   } catch {
     return [];
@@ -1096,5 +1149,277 @@ export async function updateUserPassword(newPassword: string): Promise<{ success
     return { success: true, message: 'Your password has been successfully updated! You can now log in.' };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Failed to update password.' };
+  }
+}
+
+/**
+ * Persist user daily loss limit and loss-streak break via SECURITY DEFINER RPC `update_risk_limits`.
+ */
+export async function saveUserRiskLimits(params: {
+  dailyLossLimitCount: number | null;
+  dailyLossLimitUsd: number | null;
+  lossStreakBreak: number | null;
+}): Promise<{
+  success: boolean;
+  dailyLossLimitCount: number | null;
+  dailyLossLimitUsd: number | null;
+  lossStreakBreak: number | null;
+  message: string;
+}> {
+  const cleanCount =
+    typeof params.dailyLossLimitCount === 'number' && Number.isFinite(params.dailyLossLimitCount)
+      ? Math.min(100, Math.max(1, Math.round(params.dailyLossLimitCount)))
+      : null;
+  const cleanUsd =
+    typeof params.dailyLossLimitUsd === 'number' &&
+    Number.isFinite(params.dailyLossLimitUsd) &&
+    params.dailyLossLimitUsd > 0
+      ? Math.min(10_000_000, parseFloat(params.dailyLossLimitUsd.toFixed(2)))
+      : null;
+  const cleanStreak =
+    typeof params.lossStreakBreak === 'number' && Number.isFinite(params.lossStreakBreak)
+      ? Math.min(20, Math.max(1, Math.round(params.lossStreakBreak)))
+      : null;
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return {
+      success: false,
+      dailyLossLimitCount: cleanCount,
+      dailyLossLimitUsd: cleanUsd,
+      lossStreakBreak: cleanStreak,
+      message: 'Database client not connected.',
+    };
+  }
+
+  try {
+    const { data, error } = await client.rpc('update_risk_limits', {
+      p_daily_loss_limit_count: cleanCount,
+      p_daily_loss_limit_usd: cleanUsd,
+      p_loss_streak_break: cleanStreak,
+    });
+
+    if (error) {
+      return {
+        success: false,
+        dailyLossLimitCount: cleanCount,
+        dailyLossLimitUsd: cleanUsd,
+        lossStreakBreak: cleanStreak,
+        message: error.message,
+      };
+    }
+
+    if (!data?.ok) {
+      return {
+        success: false,
+        dailyLossLimitCount: cleanCount,
+        dailyLossLimitUsd: cleanUsd,
+        lossStreakBreak: cleanStreak,
+        message: data?.error || 'Failed to save risk limits.',
+      };
+    }
+
+    return {
+      success: true,
+      dailyLossLimitCount:
+        typeof data.daily_loss_limit_count === 'number' ? data.daily_loss_limit_count : null,
+      dailyLossLimitUsd:
+        typeof data.daily_loss_limit_usd === 'number' ? Number(data.daily_loss_limit_usd) : null,
+      lossStreakBreak:
+        typeof data.loss_streak_break === 'number' ? data.loss_streak_break : null,
+      message: 'Risk limits saved to your account.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      dailyLossLimitCount: cleanCount,
+      dailyLossLimitUsd: cleanUsd,
+      lossStreakBreak: cleanStreak,
+      message: err?.message || 'Unable to save risk limits.',
+    };
+  }
+}
+
+/**
+ * Persist completed lesson IDs via SECURITY DEFINER RPC `update_lessons_read`.
+ */
+export async function saveUserLessonsReadRemote(
+  lessonIds: string[]
+): Promise<{ success: boolean; lessonsRead: string[]; message?: string }> {
+  const clean = Array.from(
+    new Set(lessonIds.filter((x) => typeof x === 'string' && x.trim().length > 0))
+  );
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, lessonsRead: clean, message: 'Database client not connected.' };
+  }
+
+  try {
+    const { data, error } = await client.rpc('update_lessons_read', {
+      p_lessons_read: clean,
+    });
+    if (error || !data?.ok) {
+      return {
+        success: false,
+        lessonsRead: clean,
+        message: error?.message || data?.error || 'Could not sync lesson progress.',
+      };
+    }
+    const saved = Array.isArray(data.lessons_read)
+      ? data.lessons_read.filter((x: unknown): x is string => typeof x === 'string')
+      : clean;
+    return { success: true, lessonsRead: saved };
+  } catch (err: any) {
+    return { success: false, lessonsRead: clean, message: err?.message };
+  }
+}
+
+function normalizeJournalRow(row: any): JournalEntry {
+  return {
+    id: String(row.id),
+    user_id: row.user_id,
+    created_at: String(row.created_at || new Date().toISOString()),
+    asset: String(row.asset || ''),
+    platform: String(row.platform || ''),
+    direction: String(row.direction || 'BUY').toUpperCase() as JournalEntry['direction'],
+    stake_or_lots: Number(row.stake_or_lots || 0),
+    entry: Number(row.entry || 0),
+    exit: Number(row.exit || 0),
+    result_money: Number(row.result_money || 0),
+    result_r:
+      row.result_r !== null && row.result_r !== undefined && Number.isFinite(Number(row.result_r))
+        ? Number(row.result_r)
+        : null,
+    followed_plan: Boolean(row.followed_plan),
+    notes: String(row.notes || ''),
+  };
+}
+
+/**
+ * Fetch strictly the authenticated user's own rows from public.journal_entries.
+ */
+export async function fetchJournalEntries(
+  userId: number
+): Promise<{ success: boolean; entries: JournalEntry[]; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, entries: [], error: 'Database client not connected.' };
+  }
+
+  try {
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user) {
+      return { success: false, entries: [], error: 'Sign in required to access your journal.' };
+    }
+
+    const { data, error } = await client
+      .from('journal_entries')
+      .select('id, user_id, created_at, asset, platform, direction, stake_or_lots, entry, exit, result_money, result_r, followed_plan, notes')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      return { success: false, entries: [], error: error.message };
+    }
+
+    return {
+      success: true,
+      entries: Array.isArray(data) ? data.map(normalizeJournalRow) : [],
+    };
+  } catch (err: any) {
+    return { success: false, entries: [], error: err?.message || 'Unable to load journal entries.' };
+  }
+}
+
+export async function createJournalEntry(
+  userId: number,
+  rawInput: Partial<JournalEntryInput>
+): Promise<{ success: boolean; entry?: JournalEntry; error?: string }> {
+  const validated = validateJournalEntryInput(rawInput);
+  if (!validated.ok || !validated.value) {
+    return { success: false, error: validated.error || 'Invalid journal entry.' };
+  }
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, error: 'Database client not connected.' };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('journal_entries')
+      .insert({
+        user_id: userId,
+        ...validated.value,
+      })
+      .select('id, user_id, created_at, asset, platform, direction, stake_or_lots, entry, exit, result_money, result_r, followed_plan, notes')
+      .single();
+
+    if (error || !data) {
+      return { success: false, error: error?.message || 'Failed to add journal entry.' };
+    }
+
+    return { success: true, entry: normalizeJournalRow(data) };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to add journal entry.' };
+  }
+}
+
+export async function updateJournalEntry(
+  userId: number,
+  entryId: string,
+  rawInput: Partial<JournalEntryInput>
+): Promise<{ success: boolean; entry?: JournalEntry; error?: string }> {
+  const validated = validateJournalEntryInput(rawInput);
+  if (!validated.ok || !validated.value) {
+    return { success: false, error: validated.error || 'Invalid journal entry.' };
+  }
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, error: 'Database client not connected.' };
+  }
+
+  try {
+    const { data, error } = await client
+      .from('journal_entries')
+      .update(validated.value)
+      .eq('id', entryId)
+      .eq('user_id', userId)
+      .select('id, user_id, created_at, asset, platform, direction, stake_or_lots, entry, exit, result_money, result_r, followed_plan, notes')
+      .single();
+
+    if (error || !data) {
+      return { success: false, error: error?.message || 'Failed to update journal entry.' };
+    }
+
+    return { success: true, entry: normalizeJournalRow(data) };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to update journal entry.' };
+  }
+}
+
+export async function deleteJournalEntry(
+  userId: number,
+  entryId: string
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, error: 'Database client not connected.' };
+  }
+
+  try {
+    const { error } = await client
+      .from('journal_entries')
+      .delete()
+      .eq('id', entryId)
+      .eq('user_id', userId);
+
+    if (error) {
+      return { success: false, error: error.message };
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Failed to delete journal entry.' };
   }
 }

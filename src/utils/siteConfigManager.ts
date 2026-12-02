@@ -549,6 +549,9 @@ export async function saveMinActionableStrength(
 // =========================================================================
 const STORAGE_KEY_CONDITIONS_CONFIG = 'pulsetrade_conditions_config';
 const STORAGE_KEY_DAILY_LOSS_LIMIT = 'pulsetrade_daily_loss_limit';
+const STORAGE_KEY_DAILY_LOSS_LIMIT_USD = 'pulsetrade_daily_loss_limit_usd';
+const STORAGE_KEY_LOSS_STREAK_BREAK = 'pulsetrade_loss_streak_break';
+const STORAGE_KEY_LESSONS_READ_PREFIX = 'pulsetrade_lessons_read_';
 
 function broadcastConditionsConfigChanged(config: ConditionsConfig) {
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
@@ -696,8 +699,96 @@ export function saveUserDailyLossLimitCount(limit: number | null): number | null
   }
   if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
     window.dispatchEvent(new CustomEvent('pulsetrade_daily_loss_limit_changed', { detail: valid }));
+    window.dispatchEvent(new CustomEvent('pulsetrade_risk_limits_changed'));
   }
   return valid;
+}
+
+export function getUserDailyLossLimitUsd(): number | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_DAILY_LOSS_LIMIT_USD);
+    if (!raw) return null;
+    const n = Number(raw);
+    if (Number.isFinite(n) && n > 0 && n <= 10_000_000) return parseFloat(n.toFixed(2));
+  } catch {}
+  return null;
+}
+
+export function saveUserDailyLossLimitUsd(limitUsd: number | null): number | null {
+  const valid =
+    typeof limitUsd === 'number' && Number.isFinite(limitUsd) && limitUsd > 0
+      ? Math.min(10_000_000, parseFloat(limitUsd.toFixed(2)))
+      : null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (valid === null) {
+        localStorage.removeItem(STORAGE_KEY_DAILY_LOSS_LIMIT_USD);
+      } else {
+        localStorage.setItem(STORAGE_KEY_DAILY_LOSS_LIMIT_USD, String(valid));
+      }
+    } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('pulsetrade_risk_limits_changed'));
+  }
+  return valid;
+}
+
+export function getUserLossStreakBreak(): number | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_LOSS_STREAK_BREAK);
+    if (!raw) return null;
+    const n = Number(raw);
+    if (Number.isInteger(n) && n >= 1 && n <= 20) return n;
+  } catch {}
+  return null;
+}
+
+export function saveUserLossStreakBreak(streak: number | null): number | null {
+  const valid =
+    typeof streak === 'number' && Number.isFinite(streak) && streak >= 1
+      ? Math.min(20, Math.round(streak))
+      : null;
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (valid === null) {
+        localStorage.removeItem(STORAGE_KEY_LOSS_STREAK_BREAK);
+      } else {
+        localStorage.setItem(STORAGE_KEY_LOSS_STREAK_BREAK, String(valid));
+      }
+    } catch {}
+  }
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+    window.dispatchEvent(new CustomEvent('pulsetrade_risk_limits_changed'));
+  }
+  return valid;
+}
+
+export function getUserLessonsRead(userId?: number | string | null): string[] {
+  if (typeof localStorage === 'undefined') return [];
+  const scope = userId !== undefined && userId !== null ? String(userId) : 'guest';
+  try {
+    const raw = localStorage.getItem(`${STORAGE_KEY_LESSONS_READ_PREFIX}${scope}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return Array.from(new Set(parsed.filter((x): x is string => typeof x === 'string' && x.length > 0)));
+    }
+  } catch {}
+  return [];
+}
+
+export function saveUserLessonsRead(userId: number | string | null | undefined, lessonIds: string[]): string[] {
+  const clean = Array.from(new Set(lessonIds.filter((x) => typeof x === 'string' && x.trim().length > 0)));
+  const scope = userId !== undefined && userId !== null ? String(userId) : 'guest';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.setItem(`${STORAGE_KEY_LESSONS_READ_PREFIX}${scope}`, JSON.stringify(clean));
+    } catch {}
+  }
+  return clean;
 }
 
 /**

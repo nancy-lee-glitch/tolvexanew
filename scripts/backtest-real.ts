@@ -30,6 +30,10 @@ import type {
   SignalStrength,
 } from '../src/utils/engines/types.ts';
 import type { AssetConfig, TimestampedTick } from '../src/types.ts';
+import {
+  BacktestSummarySchema,
+  type BacktestSummary,
+} from '../src/utils/testResultsSchema.ts';
 
 export const DERIV_WS_URL = 'wss://api.derivws.com/trading/v1/options/ws/public';
 export const REQUEST_DELAY_MS = 400;
@@ -1963,6 +1967,79 @@ export function generateBacktestReport(params: {
   return lines.join('\n');
 }
 
+function roundStat4(val: number): number {
+  return parseFloat(val.toFixed(4));
+}
+
+export function buildBacktestSummaryJson(params: {
+  generatedAtIso: string;
+  mt5PerSymbolResults: Array<{
+    asset: AssetConfig;
+    m15: Mt5WalkForwardResult;
+    h1: Mt5WalkForwardResult;
+  }>;
+  binaryPerSymbolResults: Array<{
+    asset: AssetConfig;
+    signals: SimulatedBinarySignal[];
+    startSec: number;
+    endSec: number;
+  }>;
+}): BacktestSummary {
+  const { generatedAtIso, mt5PerSymbolResults, binaryPerSymbolResults } = params;
+
+  const h1Trades = mt5PerSymbolResults.flatMap((r) => r.h1.trades);
+  const m15Trades = mt5PerSymbolResults.flatMap((r) => r.m15.trades);
+  const allMt5Trades = [...h1Trades, ...m15Trades];
+  const pooledMt5 = computeMt5Stats(allMt5Trades.map((t) => t.netR));
+
+  const allBinarySignals = binaryPerSymbolResults.flatMap((r) => r.signals);
+  const resolvedBinaryOutcomes = allBinarySignals
+    .map((s) => s.outcomesByHorizon[s.chosenExpiry])
+    .filter((v): v is boolean => v !== null);
+  const pooledBinary = computeBinaryStats(resolvedBinaryOutcomes);
+
+  const allTimestamps = [
+    ...mt5PerSymbolResults.flatMap((r) => [r.m15.startSec, r.m15.endSec, r.h1.startSec, r.h1.endSec]),
+    ...binaryPerSymbolResults.flatMap((r) => [r.startSec, r.endSec]),
+  ].filter((t) => t > 0);
+  const start = allTimestamps.length > 0 ? formatDateYmd(Math.min(...allTimestamps)) : generatedAtIso.slice(0, 10);
+  const end = allTimestamps.length > 0 ? formatDateYmd(Math.max(...allTimestamps)) : generatedAtIso.slice(0, 10);
+
+  const binaryGroups = (['1m', '2m', '3m', '5m', 'auto'] as const).map((mode) => {
+    const count = allBinarySignals.filter(
+      (s) => s.mode === mode && s.outcomesByHorizon[s.chosenExpiry] !== null
+    ).length;
+    return { name: `Binary ${mode}`, trades: count };
+  });
+
+  return BacktestSummarySchema.parse({
+    kind: 'backtest',
+    generatedAt: generatedAtIso,
+    dateRange: { start, end },
+    dataSource: 'Deriv WebSocket historical candles and ticks',
+    mt5: {
+      trades: pooledMt5.trades,
+      avgR: pooledMt5.trades > 0 ? roundStat4(pooledMt5.avgR) : null,
+      winRatePct: pooledMt5.trades > 0 ? pooledMt5.winRatePct : null,
+      ci95LowR: pooledMt5.ci95LowR !== null ? roundStat4(pooledMt5.ci95LowR) : null,
+      ci95HighR: pooledMt5.ci95HighR !== null ? roundStat4(pooledMt5.ci95HighR) : null,
+      groups: [
+        { name: 'MT5 H1 structure', trades: h1Trades.length },
+        { name: 'MT5 M15 structure', trades: m15Trades.length },
+      ],
+    },
+    binary: {
+      trades: pooledBinary.sampleSize,
+      winRatePct: pooledBinary.sampleSize > 0 ? pooledBinary.winRatePct : null,
+      ci95LowPct: pooledBinary.sampleSize > 0 ? pooledBinary.ciLowerPct : null,
+      ci95HighPct: pooledBinary.sampleSize > 0 ? pooledBinary.ciUpperPct : null,
+      payoutPct: BINARY_PAYOUT_DEFAULT_PCT,
+      breakEvenWinRatePct: parseFloat(calculateBreakEvenWinRate(BINARY_PAYOUT_DEFAULT_PCT).toFixed(2)),
+      groups: binaryGroups,
+    },
+  });
+}
+
 // ============================================================================
 // 7. MAIN CLI RUNNER
 // ============================================================================
@@ -2077,12 +2154,19 @@ async function main(): Promise<void> {
       binaryResults.push({ asset: entry.asset, ...res });
     }
 
-    const dateTag = new Date().toISOString().slice(0, 10);
+    const generatedAtIso = new Date().toISOString();
+    const dateTag = generatedAtIso.slice(0, 10);
     const reportText = generateBacktestReport({
-      generatedAtIso: new Date().toISOString(),
+      generatedAtIso,
       mt5PerSymbolResults: mt5Results,
       binaryPerSymbolResults: binaryResults,
       engineBugsFound: Array.from(new Set(engineBugs)),
+    });
+
+    const summaryJson = buildBacktestSummaryJson({
+      generatedAtIso,
+      mt5PerSymbolResults: mt5Results,
+      binaryPerSymbolResults: binaryResults,
     });
 
     const csvText = buildTradesCsv({
@@ -2092,12 +2176,15 @@ async function main(): Promise<void> {
 
     mkdirSync(REPORTS_DIR, { recursive: true });
     const reportPath = resolve(REPORTS_DIR, `backtest-${dateTag}.md`);
+    const summaryPath = resolve(REPORTS_DIR, `summary-backtest-${dateTag}.json`);
     const csvPath = resolve(REPORTS_DIR, `trades-${dateTag}.csv`);
     writeFileSync(reportPath, reportText, 'utf8');
+    writeFileSync(summaryPath, JSON.stringify(summaryJson, null, 2) + '\n', 'utf8');
     writeFileSync(csvPath, csvText, 'utf8');
 
     console.log('\n' + reportText);
     console.log(`Saved report: ${reportPath}`);
+    console.log(`Saved summary JSON: ${summaryPath}`);
     console.log(`Saved trades CSV: ${csvPath}`);
   } finally {
     client.close();

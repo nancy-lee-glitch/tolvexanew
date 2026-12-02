@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import type {
   AnalysisProfile,
   AssetConfig,
+  CockpitTab,
   SignalData,
   SessionStats,
   UserProfile,
@@ -12,7 +13,12 @@ import type {
   ExternalBrokerConfig,
   BrokersSettings,
 } from './types.ts';
-import type { MarketContextSummary } from './utils/engines/marketContext.ts';
+import type { Candle } from './services/liveFeed.ts';
+import {
+  computeMarketContext,
+  type MarketContextSummary,
+} from './utils/engines/marketContext.ts';
+import type { MarketEventItem } from './utils/engines/types.ts';
 import {
   isChartSignalExpiredOrInvalidated,
   type EngineChartSignal,
@@ -20,13 +26,22 @@ import {
 import { MarketRadar } from './components/MarketRadar.tsx';
 import { LiveTicker, ASSETS } from './components/LiveTicker.tsx';
 import { getDefaultActiveAsset } from './services/symbolMap.ts';
+import { getOrFetchCandles } from './services/candleStore.ts';
 import { SignalEngine } from './components/SignalEngine.tsx';
 import { RiskAdvisor } from './components/RiskAdvisor.tsx';
 import { ConditionsBanner } from './components/ConditionsBanner.tsx';
+import { BriefingCard } from './components/BriefingCard.tsx';
+import { ResultsPage } from './components/ResultsPage.tsx';
+import { RiskToolkitTab } from './components/RiskToolkitTab.tsx';
+import { JournalTab } from './components/JournalTab.tsx';
+import { LearnTab } from './components/LearnTab.tsx';
 import {
   assessConditions,
   type ConditionsAssessment,
+  type ConditionsUserState,
 } from './utils/conditions.ts';
+import { computeJournalRiskCounters, type JournalEntry } from './utils/journal.ts';
+import { buildMarketBriefing } from './utils/briefing.ts';
 import { DebugDiagnosticsPanel } from './components/DebugDiagnosticsPanel.tsx';
 import { reportChartDiagnostics } from './utils/chartDiagnostics.ts';
 import { CryptoCheckout } from './components/CryptoCheckout.tsx';
@@ -51,6 +66,14 @@ import {
   fetchRemoteBrokerConfig,
   getBrokersSettings,
   fetchRemoteBrokersSettings,
+  fetchRemoteConditionsConfig,
+  getConditionsConfig,
+  getUserDailyLossLimitCount,
+  getUserDailyLossLimitUsd,
+  getUserLossStreakBreak,
+  saveUserDailyLossLimitCount,
+  saveUserDailyLossLimitUsd,
+  saveUserLossStreakBreak,
   resolveBrokerDestinationUrl,
 } from './utils/siteConfigManager.ts';
 import { loadBrandOnce } from './utils/brand.ts';
@@ -60,7 +83,32 @@ import {
   getCurrentSupabaseUser,
   getSupabaseClient,
   deductCreditWithSupabase,
+  fetchUpcomingMarketEvents,
+  fetchJournalEntries,
 } from './utils/supabaseClient.ts';
+
+const VALID_COCKPIT_TABS: readonly CockpitTab[] = [
+  'briefing',
+  'scanner',
+  'risk',
+  'journal',
+  'learn',
+];
+
+function getCockpitTabStorageKey(uid?: number | null): string {
+  return `pulsetrade_cockpit_tab_${uid ?? 'guest'}`;
+}
+
+function readSavedCockpitTab(uid?: number | null): CockpitTab {
+  if (typeof window === 'undefined') return 'briefing';
+  try {
+    const raw = localStorage.getItem(getCockpitTabStorageKey(uid)) as CockpitTab | null;
+    if (raw && VALID_COCKPIT_TABS.includes(raw)) {
+      return raw;
+    }
+  } catch {}
+  return 'briefing';
+}
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<PageView>('landing');
@@ -85,19 +133,74 @@ export default function App() {
     return () => window.removeEventListener('pulsetrade_brokers_changed', handleBrokersChanged);
   }, []);
 
-  // Check secret URL param ?view=admin, ?view=pricing, or ?view=reset-password on initial load
+  const [cockpitTab, setCockpitTab] = useState<CockpitTab>(() => readSavedCockpitTab(null));
+
+  // Restore user's last cockpit tab when auth state changes
+  useEffect(() => {
+    setCockpitTab(readSavedCockpitTab(user?.id ?? null));
+  }, [user?.id]);
+
+  const handleCockpitTabChange = useCallback(
+    (tab: CockpitTab) => {
+      setCockpitTab(tab);
+      try {
+        localStorage.setItem(getCockpitTabStorageKey(user?.id ?? null), tab);
+      } catch {}
+    },
+    [user?.id]
+  );
+
+  const navigateToPage = useCallback((page: PageView) => {
+    setCurrentPage(page);
+    if (typeof window !== 'undefined' && window.history?.pushState) {
+      if (page === 'results' && window.location.pathname !== '/results') {
+        window.history.pushState({ page: 'results' }, '', '/results');
+      } else if (page !== 'results' && window.location.pathname === '/results') {
+        window.history.pushState({ page }, '', '/');
+      }
+    }
+  }, []);
+
+  // Keep browser URL synced when leaving /results via any nav control
+  useEffect(() => {
+    if (
+      typeof window !== 'undefined' &&
+      currentPage !== 'results' &&
+      window.location.pathname === '/results' &&
+      window.history?.replaceState
+    ) {
+      window.history.replaceState({ page: currentPage }, '', '/');
+    }
+  }, [currentPage]);
+
+  // Check secret URL param ?view=admin, ?view=pricing, ?view=results, /results path, or ?view=reset-password
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const viewParam = params.get('view');
+      const pathname = window.location.pathname;
       const hash = window.location.hash || '';
-      if (viewParam === 'admin') {
+      if (pathname === '/results' || viewParam === 'results') {
+        setCurrentPage('results');
+      } else if (viewParam === 'admin') {
         setCurrentPage('admin');
       } else if (viewParam === 'pricing') {
         setCurrentPage('pricing');
       } else if (viewParam === 'reset-password' || hash.includes('type=recovery')) {
         setAuthModalMode('reset-password');
       }
+
+      const handlePopState = () => {
+        const curParams = new URLSearchParams(window.location.search);
+        const curView = curParams.get('view');
+        if (window.location.pathname === '/results' || curView === 'results') {
+          setCurrentPage('results');
+        } else {
+          setCurrentPage((prev) => (prev === 'results' ? 'landing' : prev));
+        }
+      };
+      window.addEventListener('popstate', handlePopState);
+      return () => window.removeEventListener('popstate', handlePopState);
     }
   }, []);
 
@@ -137,6 +240,100 @@ export default function App() {
   const [activeAnalysisProfile, setActiveAnalysisProfile] = useState<AnalysisProfile>('BINARY_QUICK');
   const [cockpitConditions, setCockpitConditions] = useState<ConditionsAssessment | null>(null);
   const [conditionsExpanded, setConditionsExpanded] = useState<boolean>(true);
+  const [briefingD1Candles, setBriefingD1Candles] = useState<Candle[]>([]);
+  const [briefingCandleCounts, setBriefingCandleCounts] = useState<{
+    m15: number;
+    h1: number;
+    h4: number;
+    d1: number;
+  }>({ m15: 0, h1: 0, h4: 0, d1: 0 });
+  const [briefingEvents, setBriefingEvents] = useState<MarketEventItem[]>([]);
+  const [briefingLoading, setBriefingLoading] = useState<boolean>(false);
+  const [briefingNowMs, setBriefingNowMs] = useState<number>(() => Date.now());
+  const [briefingLastUpdatedMs, setBriefingLastUpdatedMs] = useState<number>(() => Date.now());
+  const [journalEntries, setJournalEntries] = useState<JournalEntry[]>([]);
+  const [riskLimits, setRiskLimits] = useState<{
+    dailyLossLimitCount: number | null;
+    dailyLossLimitUsd: number | null;
+    lossStreakBreak: number | null;
+  }>(() => ({
+    dailyLossLimitCount: getUserDailyLossLimitCount(),
+    dailyLossLimitUsd: getUserDailyLossLimitUsd(),
+    lossStreakBreak: getUserLossStreakBreak(),
+  }));
+  const currentPriceRef = useRef<number>(currentPrice);
+  currentPriceRef.current = currentPrice;
+
+  // Keep user risk limits synchronized with profile and browser events
+  useEffect(() => {
+    const syncFromStorage = () => {
+      setRiskLimits({
+        dailyLossLimitCount: getUserDailyLossLimitCount(),
+        dailyLossLimitUsd: getUserDailyLossLimitUsd(),
+        lossStreakBreak: getUserLossStreakBreak(),
+      });
+    };
+    window.addEventListener('pulsetrade_risk_limits_changed', syncFromStorage);
+    window.addEventListener('pulsetrade_daily_loss_limit_changed', syncFromStorage);
+    return () => {
+      window.removeEventListener('pulsetrade_risk_limits_changed', syncFromStorage);
+      window.removeEventListener('pulsetrade_daily_loss_limit_changed', syncFromStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    const tp = user?.trading_profile;
+    if (!tp) return;
+    if (tp.dailyLossLimitCount !== undefined) {
+      saveUserDailyLossLimitCount(tp.dailyLossLimitCount ?? null);
+    }
+    if (tp.dailyLossLimitUsd !== undefined) {
+      saveUserDailyLossLimitUsd(tp.dailyLossLimitUsd ?? null);
+    }
+    if (tp.lossStreakBreak !== undefined) {
+      saveUserLossStreakBreak(tp.lossStreakBreak ?? null);
+    }
+  }, [
+    user?.id,
+    user?.trading_profile?.dailyLossLimitCount,
+    user?.trading_profile?.dailyLossLimitUsd,
+    user?.trading_profile?.lossStreakBreak,
+  ]);
+
+  // Load authenticated user's private journal entries for Conditions Gate & Journal tab
+  useEffect(() => {
+    if (!user?.id) {
+      setJournalEntries([]);
+      return;
+    }
+    let cancelled = false;
+    fetchJournalEntries(user.id)
+      .then((res) => {
+        if (!cancelled && res.success) {
+          setJournalEntries(res.entries);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const cockpitUserState = useMemo<ConditionsUserState>(() => {
+    const counters = computeJournalRiskCounters(journalEntries, briefingNowMs);
+    return {
+      consecutiveLosses: counters.consecutiveLosses,
+      lossStreakBreak: riskLimits.lossStreakBreak,
+      dailyLossesCount: counters.dailyLossesCount,
+      dailyLossLimitCount: riskLimits.dailyLossLimitCount,
+      dailyLossUsd: counters.dailyLossUsd,
+      dailyLossLimitUsd: riskLimits.dailyLossLimitUsd,
+    };
+  }, [journalEntries, briefingNowMs, riskLimits]);
+
+  const cockpitUserStateRef = useRef<ConditionsUserState>(cockpitUserState);
+  cockpitUserStateRef.current = cockpitUserState;
+
   const handleClearChartSignal = useCallback(() => {
     setActiveChartSignal(null);
   }, []);
@@ -145,8 +342,133 @@ export default function App() {
   useEffect(() => {
     setActiveChartSignal(null);
     setActiveMarketContext(null);
+    setBriefingD1Candles([]);
+    setBriefingCandleCounts({ m15: 0, h1: 0, h4: 0, d1: 0 });
     reportChartDiagnostics({ activeSymbol: activeAsset.symbol });
   }, [activeAsset.symbol]);
+
+  // 60-second Cockpit data refresh (keeps Market Briefing & Conditions current even when Setup Scanner tab is inactive)
+  useEffect(() => {
+    if (currentPage !== 'cockpit') return;
+    let cancelled = false;
+
+    const refreshBriefingData = async (isInitial: boolean) => {
+      if (isInitial) {
+        setBriefingLoading(true);
+      }
+      try {
+        const [m15Candles, h1Candles, h4Candles, d1Candles, events, remoteCfg] = await Promise.all([
+          getOrFetchCandles(activeAsset.symbol, '15m', 160).catch(() => [] as Candle[]),
+          getOrFetchCandles(activeAsset.symbol, '1h', 1400).catch(() => [] as Candle[]),
+          getOrFetchCandles(activeAsset.symbol, '4h', 120).catch(() => [] as Candle[]),
+          getOrFetchCandles(activeAsset.symbol, '1d', 90).catch(() => [] as Candle[]),
+          fetchUpcomingMarketEvents(24).catch(() => []),
+          fetchRemoteConditionsConfig().catch(() => null),
+        ]);
+        if (cancelled) return;
+
+        const nowMs = Date.now();
+        const spotForCtx = currentPriceRef.current > 0 ? currentPriceRef.current : null;
+        const ctx = computeMarketContext({
+          asset: activeAsset,
+          currentPrice: spotForCtx,
+          m15Candles,
+          h1Candles,
+          h4Candles,
+          d1Candles,
+          nowSec: Math.floor(nowMs / 1000),
+        });
+        const cond = assessConditions({
+          asset: activeAsset,
+          platformProfile: activeAnalysisProfile,
+          feedStatus: feedHealthStatus,
+          tickAgeSeconds,
+          nowMs,
+          marketContext: ctx,
+          upcomingEvents: events,
+          userState: cockpitUserStateRef.current,
+          config: remoteCfg || getConditionsConfig(),
+        });
+
+        setActiveMarketContext(ctx);
+        setBriefingD1Candles(d1Candles);
+        setBriefingCandleCounts({
+          m15: m15Candles.length,
+          h1: h1Candles.length,
+          h4: h4Candles.length,
+          d1: d1Candles.length,
+        });
+        setBriefingEvents(events);
+        setCockpitConditions(cond);
+        setBriefingNowMs(nowMs);
+        setBriefingLastUpdatedMs(nowMs);
+      } finally {
+        if (!cancelled) {
+          setBriefingLoading(false);
+        }
+      }
+    };
+
+    refreshBriefingData(true);
+    const intervalId = window.setInterval(() => {
+      refreshBriefingData(false);
+    }, 60_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [currentPage, activeAsset, activeAnalysisProfile, feedHealthStatus, tickAgeSeconds]);
+
+  const liveBriefingConditions = useMemo<ConditionsAssessment>(() => {
+    return assessConditions({
+      asset: activeAsset,
+      platformProfile: cockpitTab === 'scanner' ? activeAnalysisProfile : 'MT5',
+      feedStatus: feedHealthStatus,
+      tickAgeSeconds,
+      nowMs: briefingNowMs,
+      marketContext: activeMarketContext,
+      upcomingEvents: briefingEvents,
+      userState: cockpitUserState,
+      config: getConditionsConfig(),
+    });
+  }, [
+    activeAsset,
+    cockpitTab,
+    activeAnalysisProfile,
+    feedHealthStatus,
+    tickAgeSeconds,
+    briefingNowMs,
+    activeMarketContext,
+    briefingEvents,
+    cockpitUserState,
+  ]);
+
+  const marketBriefing = useMemo(() => {
+    return buildMarketBriefing({
+      asset: activeAsset,
+      spot: currentPrice > 0 ? currentPrice : null,
+      marketContext: activeMarketContext,
+      conditions: liveBriefingConditions,
+      upcomingEvents: briefingEvents,
+      nowMs: briefingNowMs,
+      lastUpdatedMs: briefingLastUpdatedMs,
+      feedStatus: feedHealthStatus,
+      d1Candles: briefingD1Candles,
+      candleCounts: briefingCandleCounts,
+    });
+  }, [
+    activeAsset,
+    currentPrice,
+    activeMarketContext,
+    liveBriefingConditions,
+    briefingEvents,
+    briefingNowMs,
+    briefingLastUpdatedMs,
+    feedHealthStatus,
+    briefingD1Candles,
+    briefingCandleCounts,
+  ]);
 
   // Auto-clear chart signal when validity window expires or MT5 invalidation level triggers
   useEffect(() => {
@@ -641,33 +963,37 @@ export default function App() {
             user={user}
             onGetStarted={() => setAuthModalMode('register')}
             onOpenLogin={() => setAuthModalMode('login')}
-            onLaunchCockpit={() => setCurrentPage('cockpit')}
+            onLaunchCockpit={() => navigateToPage('cockpit')}
             onSelectArticle={(article) => {
               setSelectedArticle(article);
-              setCurrentPage('blog');
+              navigateToPage('blog');
             }}
-            onNavigateToPricing={() => setCurrentPage('pricing')}
-            onNavigateToAbout={() => setCurrentPage('about')}
+            onNavigateToPricing={() => navigateToPage('pricing')}
+            onNavigateToAbout={() => navigateToPage('about')}
+            onNavigateToResults={() => navigateToPage('results')}
           />
         )}
 
         {/* VIEW 2: TRADING COCKPIT (The Mobile-First Cockpit) */}
         {currentPage === 'cockpit' && (() => {
           const resolvedConditions: ConditionsAssessment =
-            cockpitConditions ||
-            assessConditions({
-              asset: activeAsset,
-              platformProfile: activeAnalysisProfile,
-              feedStatus: feedHealthStatus,
-              tickAgeSeconds,
-              marketContext: activeMarketContext,
-            });
+            cockpitTab === 'scanner' && cockpitConditions
+              ? cockpitConditions
+              : liveBriefingConditions;
           const pillTone =
             resolvedConditions.level === 'NOT_ADVISED'
               ? 'bg-rose-500/20 text-rose-200 border-rose-500/50 hover:bg-rose-500/30'
               : resolvedConditions.level === 'CAUTION'
               ? 'bg-amber-500/20 text-amber-200 border-amber-500/50 hover:bg-amber-500/30'
               : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30';
+
+          const cockpitTabs: Array<{ id: CockpitTab; label: string }> = [
+            { id: 'briefing', label: 'Market Briefing' },
+            { id: 'scanner', label: 'Setup Scanner (experimental)' },
+            { id: 'risk', label: 'Risk Toolkit' },
+            { id: 'journal', label: 'Journal' },
+            { id: 'learn', label: 'Learn' },
+          ];
 
           return (
           <ErrorBoundary fallbackTitle="Trading Cockpit Initializing...">
@@ -676,7 +1002,7 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl px-4 py-2.5 font-mono text-xs">
                 <div className="flex items-center gap-2 text-slate-300">
                   <span className={`w-2 h-2 rounded-full ${isFeedActive ? 'bg-emerald-400 animate-pulse' : feedHealthStatus === 'MARKET_CLOSED' ? 'bg-amber-400' : feedHealthStatus === 'IDLE' ? 'bg-slate-400' : 'bg-rose-500 animate-ping'}`} />
-                  <span className="font-bold text-white">Execution Cockpit</span>
+                  <span className="font-bold text-white">Trading Cockpit</span>
                   <span className={`text-[10px] px-2 py-0.5 rounded-md font-mono font-bold ${
                     isFeedActive
                       ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
@@ -720,58 +1046,191 @@ export default function App() {
                 </div>
               </div>
 
+              {/* Cockpit Tab Bar */}
+              <div
+                role="tablist"
+                aria-label="Cockpit Sections"
+                className="flex items-center gap-1.5 overflow-x-auto pb-1 font-mono text-xs"
+              >
+                {cockpitTabs.map((tab) => {
+                  const isActive = cockpitTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      data-testid={`cockpit-tab-${tab.id}`}
+                      onClick={() => handleCockpitTabChange(tab.id)}
+                      className={`whitespace-nowrap shrink-0 px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                        isActive
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
+
               {/* Full-Width Trading Conditions Gate Banner at Top of Cockpit */}
-              <ConditionsBanner
-                assessment={resolvedConditions}
-                isExpanded={conditionsExpanded}
-                onToggleExpand={() => setConditionsExpanded((v) => !v)}
-                assetName={activeAsset.name}
-              />
+              {(cockpitTab === 'briefing' || cockpitTab === 'scanner') && (
+                <ConditionsBanner
+                  assessment={resolvedConditions}
+                  isExpanded={conditionsExpanded}
+                  onToggleExpand={() => setConditionsExpanded((v) => !v)}
+                  assetName={activeAsset.name}
+                />
+              )}
 
               {/* Deriv WebSocket Ticker & Asset Switcher */}
-              <LiveTicker
-                activeAsset={activeAsset}
-                onAssetChange={setActiveAsset}
-                onPriceUpdate={setCurrentPrice}
-                onTicksUpdate={setLiveTicks}
-                isVIP={isVIP || Boolean(user?.is_vip)}
-                onOpenVipRadar={() => setIsVipRadarOpen(true)}
-                onFeedStatusChange={(active, status, ageSec) => {
-                  setIsFeedActive(active);
-                  setFeedHealthStatus(status);
-                  if (typeof ageSec === 'number') setTickAgeSeconds(ageSec);
-                }}
-                user={user}
-                signal={activeChartSignal}
-                marketContext={activeMarketContext}
-                analysisProfile={activeAnalysisProfile}
-                onClearSignal={handleClearChartSignal}
-              />
+              {(cockpitTab === 'briefing' || cockpitTab === 'scanner') && (
+                <LiveTicker
+                  activeAsset={activeAsset}
+                  onAssetChange={setActiveAsset}
+                  onPriceUpdate={setCurrentPrice}
+                  onTicksUpdate={setLiveTicks}
+                  isVIP={isVIP || Boolean(user?.is_vip)}
+                  onOpenVipRadar={() => setIsVipRadarOpen(true)}
+                  onFeedStatusChange={(active, status, ageSec) => {
+                    setIsFeedActive(active);
+                    setFeedHealthStatus(status);
+                    if (typeof ageSec === 'number') setTickAgeSeconds(ageSec);
+                  }}
+                  user={user}
+                  signal={cockpitTab === 'scanner' ? activeChartSignal : null}
+                  marketContext={activeMarketContext}
+                  analysisProfile={activeAnalysisProfile}
+                  onClearSignal={handleClearChartSignal}
+                />
+              )}
 
-              {/* Multi-Timeframe Algorithmic Signal Engine & Lockout Loop */}
-              <SignalEngine
-                activeAsset={activeAsset}
-                currentPrice={currentPrice}
-                credits={credits}
-                isVIP={isVIP || Boolean(user?.is_vip)}
-                onDeductCredit={handleDeductCredit}
-                onLogOutcome={handleLogOutcome}
-                stats={stats}
-                ticks={liveTicks}
-                user={user}
-                onOpenAuth={(mode) => setAuthModalMode(mode)}
-                onOpenVipRadar={() => setIsVipRadarOpen(true)}
-                isFeedActive={isFeedActive}
-                feedHealthStatus={feedHealthStatus}
-                tickAgeSeconds={tickAgeSeconds}
-                onSignalOutput={setActiveChartSignal}
-                onMarketContextUpdate={setActiveMarketContext}
-                onProfileChange={setActiveAnalysisProfile}
-                onConditionsChange={setCockpitConditions}
-              />
+              {/* TAB 1: MARKET BRIEFING (Default, free for everyone, 0 credits) */}
+              {cockpitTab === 'briefing' && (
+                <BriefingCard
+                  briefing={marketBriefing}
+                  marketContext={activeMarketContext}
+                  isLoading={briefingLoading}
+                  feedStatus={feedHealthStatus}
+                  siteName={siteSettings.siteName}
+                />
+              )}
 
-              {/* Risk Advisor & 2% Stake Protection */}
-              <RiskAdvisor />
+              {/* TAB 2: SETUP SCANNER (EXPERIMENTAL) */}
+              {cockpitTab === 'scanner' && (
+                <>
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono">
+                    <div className="text-amber-200">
+                      <span className="font-bold">Experimental Setup Scanner:</span> technical
+                      pattern scan only, not a predictive guarantee.
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('results')}
+                      className="shrink-0 whitespace-nowrap text-emerald-300 hover:underline font-bold cursor-pointer"
+                    >
+                      What our tests found (/results) &rarr;
+                    </button>
+                  </div>
+
+                  <SignalEngine
+                    activeAsset={activeAsset}
+                    currentPrice={currentPrice}
+                    credits={credits}
+                    isVIP={isVIP || Boolean(user?.is_vip)}
+                    onDeductCredit={handleDeductCredit}
+                    onLogOutcome={handleLogOutcome}
+                    stats={stats}
+                    ticks={liveTicks}
+                    user={user}
+                    onOpenAuth={(mode) => setAuthModalMode(mode)}
+                    onOpenVipRadar={() => setIsVipRadarOpen(true)}
+                    isFeedActive={isFeedActive}
+                    feedHealthStatus={feedHealthStatus}
+                    tickAgeSeconds={tickAgeSeconds}
+                    onSignalOutput={setActiveChartSignal}
+                    onMarketContextUpdate={setActiveMarketContext}
+                    onProfileChange={setActiveAnalysisProfile}
+                    onConditionsChange={setCockpitConditions}
+                    onNavigateToResults={() => navigateToPage('results')}
+                    journalEntries={journalEntries}
+                  />
+
+                  <RiskAdvisor />
+                </>
+              )}
+
+              {/* TAB 3: RISK TOOLKIT (Free for everyone) */}
+              {cockpitTab === 'risk' && (
+                <RiskToolkitTab
+                  activeAsset={activeAsset}
+                  currentPrice={currentPrice}
+                  user={user}
+                  onOpenAuth={(mode) => setAuthModalMode(mode)}
+                  onUserProfileUpdated={(nextProfile) => {
+                    setUser((prev) =>
+                      prev ? { ...prev, trading_profile: nextProfile } : prev
+                    );
+                  }}
+                />
+              )}
+
+              {/* TAB 4: JOURNAL (Private per-user RLS table) */}
+              {cockpitTab === 'journal' && (
+                <JournalTab
+                  user={user}
+                  isVIP={isVIP || Boolean(user?.is_vip)}
+                  activeAsset={activeAsset}
+                  onOpenAuth={(mode) => setAuthModalMode(mode)}
+                  onOpenPricing={() => setCurrentPage('pricing')}
+                  onEntriesChange={setJournalEntries}
+                />
+              )}
+
+              {/* TAB 5: LEARN (8 plain-English lessons + 3-question quizzes) */}
+              {cockpitTab === 'learn' && (
+                <div className="space-y-4">
+                  <LearnTab
+                    user={user}
+                    onLessonsReadChange={(lessonIds) => {
+                      setUser((prev) =>
+                        prev ? { ...prev, lessons_read: lessonIds } : prev
+                      );
+                    }}
+                  />
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+                    <span className="text-slate-400">More study &amp; verification pages:</span>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedArticle(null);
+                          navigateToPage('blog');
+                        }}
+                        className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
+                      >
+                        Research Blog
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToPage('about')}
+                        className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
+                      >
+                        About &amp; Methodology
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigateToPage('results')}
+                        className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-emerald-300 font-bold hover:bg-slate-800 transition cursor-pointer"
+                      >
+                        View /results
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           </ErrorBoundary>
           );
@@ -798,8 +1257,21 @@ export default function App() {
         {/* VIEW 5: MEASURED PERFORMANCE & STATISTICAL AUDIT */}
         {currentPage === 'performance' && (
           <PerformancePage
-            onLaunchCockpit={() => setCurrentPage('cockpit')}
+            onLaunchCockpit={() => navigateToPage('cockpit')}
+            onNavigateToResults={() => navigateToPage('results')}
             onGetStarted={() => setAuthModalMode('register')}
+          />
+        )}
+
+        {/* VIEW 5B: /results (Stage P2 Historical Backtest & Research Results) */}
+        {currentPage === 'results' && (
+          <ResultsPage
+            onOpenBriefing={() => {
+              handleCockpitTabChange('briefing');
+              navigateToPage('cockpit');
+            }}
+            onBackHome={() => navigateToPage('landing')}
+            onOpenPerformance={() => navigateToPage('performance')}
           />
         )}
 
@@ -916,11 +1388,22 @@ export default function App() {
             <span>•</span>
             <button
               type="button"
-              onClick={() => setCurrentPage('performance')}
+              onClick={() => navigateToPage('performance')}
               className="hover:text-emerald-400 font-bold transition text-emerald-300"
             >
               Measured Performance
             </button>
+            <span>•</span>
+            <a
+              href="/results"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToPage('results');
+              }}
+              className="hover:text-amber-300 font-bold transition text-amber-300/90"
+            >
+              What our tests found
+            </a>
             <span>•</span>
             <button
               type="button"
@@ -1290,7 +1773,7 @@ export default function App() {
                     }}
                     className="py-2 px-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-black rounded-lg text-xs"
                   >
-                    Get Started (10 Free CR)
+                    Create Free Account
                   </button>
                   <button
                     type="button"

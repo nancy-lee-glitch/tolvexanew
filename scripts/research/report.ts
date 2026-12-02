@@ -19,6 +19,10 @@ import {
   type HypothesisId,
 } from './hypotheses.ts';
 import type { ResearchSimulationOutput, ResearchTradeRecord } from './simulator.ts';
+import {
+  ResearchSummarySchema,
+  type ResearchSummary,
+} from '../../src/utils/testResultsSchema.ts';
 
 export interface HypothesisSummaryRow {
   id: HypothesisId;
@@ -784,4 +788,106 @@ export function buildDukaResearchTradesCsv(
   }
 
   return rows.join('\n') + '\n';
+}
+
+function roundR4(val: number): number {
+  return parseFloat(val.toFixed(4));
+}
+
+export function buildR1ResearchSummaryJson(params: {
+  generatedAtIso: string;
+  sim: ResearchSimulationOutput;
+  summaries: HypothesisSummaryRow[];
+}): ResearchSummary {
+  const { generatedAtIso, sim, summaries } = params;
+  const allTrades = Object.values(sim.tradesByHypothesis).flat();
+  const learningCount = allTrades.filter((t) => t.block === 'learning').length;
+  const valNetR = allTrades.filter((t) => t.block === 'validation').map((t) => t.netR);
+  const pooledVal = computeHypothesisBlockStats(valNetR, NUM_HYPOTHESES);
+
+  return ResearchSummarySchema.parse({
+    kind: 'research',
+    generatedAt: generatedAtIso,
+    dateRange: {
+      start: fmtDateOnly(sim.timeSplit.globalStartIso),
+      end: fmtDateOnly(sim.lockedForwardBlock.endIso),
+    },
+    dataSource: 'Deriv historical candles (1.0x per-symbol spreads)',
+    groups: [
+      { name: 'Learning (50%)', trades: learningCount },
+      { name: 'Validation (30%)', trades: valNetR.length },
+      { name: 'Locked forward (20%)', trades: 0 },
+    ],
+    pooled: {
+      trades: pooledVal.trades,
+      avgR: pooledVal.trades > 0 ? roundR4(pooledVal.avgR) : null,
+      winRatePct: pooledVal.trades > 0 ? pooledVal.winRatePct : null,
+      ci95LowR: pooledVal.ci95LowR !== null ? roundR4(pooledVal.ci95LowR) : null,
+      ci95HighR: pooledVal.ci95HighR !== null ? roundR4(pooledVal.ci95HighR) : null,
+    },
+    hypotheses: summaries.map((s) => ({
+      id: s.id,
+      name: s.shortName,
+      trades: s.validation.trades,
+      avgR: s.validation.trades > 0 ? roundR4(s.validation.avgR) : null,
+      ci95LowR: s.validation.ci95LowR !== null ? roundR4(s.validation.ci95LowR) : null,
+      ci95HighR: s.validation.ci95HighR !== null ? roundR4(s.validation.ci95HighR) : null,
+      survived: s.survival.verdict === 'SURVIVES',
+    })),
+  });
+}
+
+export function buildDukaResearchSummaryJson(params: {
+  generatedAtIso: string;
+  simBaseline: ResearchSimulationOutput;
+  simStress15x: ResearchSimulationOutput;
+  summaries: DukaHypothesisSummaryRow[];
+}): ResearchSummary {
+  const { generatedAtIso, simBaseline, simStress15x, summaries } = params;
+
+  const baseEvalTrades: ResearchTradeRecord[] = [];
+  const stressEvalTrades: ResearchTradeRecord[] = [];
+  for (const hyp of PRE_REGISTERED_HYPOTHESES) {
+    const baseAll = simBaseline.tradesByHypothesis[hyp.id] || [];
+    const stressAll = simStress15x.tradesByHypothesis[hyp.id] || [];
+    const baseSplit = getDukaScopeTrades(hyp.id, baseAll);
+    const stressSplit = getDukaScopeTrades(hyp.id, stressAll);
+    baseEvalTrades.push(...baseSplit.testTrades);
+    stressEvalTrades.push(...stressSplit.testTrades);
+  }
+
+  const pooledOos = computeHypothesisBlockStats(
+    baseEvalTrades.map((t) => t.netR),
+    NUM_HYPOTHESES
+  );
+
+  return ResearchSummarySchema.parse({
+    kind: 'research',
+    generatedAt: generatedAtIso,
+    dateRange: {
+      start: fmtDateOnly(simBaseline.timeSplit.globalStartIso),
+      end: fmtDateOnly(simBaseline.timeSplit.validationEndIso),
+    },
+    dataSource: 'Dukascopy historical M1 bid/ask candles (1.0x measured hourly UTC spreads)',
+    groups: [
+      { name: 'Out-of-sample (1.0x spread)', trades: baseEvalTrades.length },
+      { name: 'Spread stress (1.5x)', trades: stressEvalTrades.length },
+    ],
+    pooled: {
+      trades: pooledOos.trades,
+      avgR: pooledOos.trades > 0 ? roundR4(pooledOos.avgR) : null,
+      winRatePct: pooledOos.trades > 0 ? pooledOos.winRatePct : null,
+      ci95LowR: pooledOos.ci95LowR !== null ? roundR4(pooledOos.ci95LowR) : null,
+      ci95HighR: pooledOos.ci95HighR !== null ? roundR4(pooledOos.ci95HighR) : null,
+    },
+    hypotheses: summaries.map((s) => ({
+      id: s.id,
+      name: s.shortName,
+      trades: s.testOos.trades,
+      avgR: s.testOos.trades > 0 ? roundR4(s.testOos.avgR) : null,
+      ci95LowR: s.testOos.ci95LowR !== null ? roundR4(s.testOos.ci95LowR) : null,
+      ci95HighR: s.testOos.ci95HighR !== null ? roundR4(s.testOos.ci95HighR) : null,
+      survived: s.survival.verdict === 'SURVIVES',
+    })),
+  });
 }

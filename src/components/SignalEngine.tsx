@@ -62,6 +62,8 @@ import {
   getConditionsConfig,
   getMinActionableStrength,
   getUserDailyLossLimitCount,
+  getUserDailyLossLimitUsd,
+  getUserLossStreakBreak,
   resolveBrokerDestinationUrl,
 } from '../utils/siteConfigManager.ts';
 import { useBrand } from '../utils/brand.ts';
@@ -80,6 +82,10 @@ import {
   type ConditionsAssessment,
   type ConditionsConfig,
 } from '../utils/conditions.ts';
+import {
+  computeJournalRiskCounters,
+  type JournalEntry,
+} from '../utils/journal.ts';
 
 interface SignalEngineProps {
   activeAsset: AssetConfig;
@@ -100,6 +106,8 @@ interface SignalEngineProps {
   onMarketContextUpdate?: (ctx: MarketContextSummary | null) => void;
   onProfileChange?: (profile: AnalysisProfile) => void;
   onConditionsChange?: (assessment: ConditionsAssessment) => void;
+  onNavigateToResults?: () => void;
+  journalEntries?: JournalEntry[];
 }
 
 export const BINARY_HORIZONS: Array<{
@@ -152,6 +160,8 @@ export function SignalEngine({
   onMarketContextUpdate,
   onProfileChange,
   onConditionsChange,
+  onNavigateToResults,
+  journalEntries,
 }: SignalEngineProps) {
   const { siteName } = useBrand();
   // 1. Unified Broker Platform Selector State (Replaces Quick/MT5 dual buttons)
@@ -382,15 +392,39 @@ export function SignalEngine({
     };
   }, [activeAsset, onMarketContextUpdate]);
 
-  // Trading Conditions Gate config, daily loss limit, and live 1s clock
+  // Trading Conditions Gate config, daily loss limits, loss-streak break, and live 1s clock
   const [conditionsConfig, setConditionsConfig] = useState<ConditionsConfig>(() =>
     getConditionsConfig()
   );
-  const [dailyLossLimitCount, setDailyLossLimitCount] = useState<number | null>(() =>
-    getUserDailyLossLimitCount()
+  const [dailyLossLimitCount, setDailyLossLimitCount] = useState<number | null>(
+    () => user?.trading_profile?.dailyLossLimitCount ?? getUserDailyLossLimitCount()
+  );
+  const [dailyLossLimitUsd, setDailyLossLimitUsd] = useState<number | null>(
+    () => user?.trading_profile?.dailyLossLimitUsd ?? getUserDailyLossLimitUsd()
+  );
+  const [lossStreakBreak, setLossStreakBreak] = useState<number | null>(
+    () => user?.trading_profile?.lossStreakBreak ?? getUserLossStreakBreak()
   );
   const [nowClockMs, setNowClockMs] = useState<number>(() => Date.now());
   const [overrideArmed, setOverrideArmed] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!user?.trading_profile) return;
+    if (user.trading_profile.dailyLossLimitCount !== undefined) {
+      setDailyLossLimitCount(user.trading_profile.dailyLossLimitCount ?? null);
+    }
+    if (user.trading_profile.dailyLossLimitUsd !== undefined) {
+      setDailyLossLimitUsd(user.trading_profile.dailyLossLimitUsd ?? null);
+    }
+    if (user.trading_profile.lossStreakBreak !== undefined) {
+      setLossStreakBreak(user.trading_profile.lossStreakBreak ?? null);
+    }
+  }, [
+    user?.id,
+    user?.trading_profile?.dailyLossLimitCount,
+    user?.trading_profile?.dailyLossLimitUsd,
+    user?.trading_profile?.lossStreakBreak,
+  ]);
 
   useEffect(() => {
     let cancelled = false;
@@ -408,14 +442,21 @@ export function SignalEngine({
       const detail = (ev as CustomEvent<number | null>)?.detail;
       setDailyLossLimitCount(typeof detail === 'number' ? detail : null);
     };
+    const onRiskLimitsChanged = () => {
+      setDailyLossLimitCount(getUserDailyLossLimitCount());
+      setDailyLossLimitUsd(getUserDailyLossLimitUsd());
+      setLossStreakBreak(getUserLossStreakBreak());
+    };
     window.addEventListener('pulsetrade_conditions_config_changed', onCfgChanged);
     window.addEventListener('pulsetrade_daily_loss_limit_changed', onDailyLimitChanged);
+    window.addEventListener('pulsetrade_risk_limits_changed', onRiskLimitsChanged);
 
     const clockId = window.setInterval(() => setNowClockMs(Date.now()), 1000);
     return () => {
       cancelled = true;
       window.removeEventListener('pulsetrade_conditions_config_changed', onCfgChanged);
       window.removeEventListener('pulsetrade_daily_loss_limit_changed', onDailyLimitChanged);
+      window.removeEventListener('pulsetrade_risk_limits_changed', onRiskLimitsChanged);
       window.clearInterval(clockId);
     };
   }, []);
@@ -593,6 +634,20 @@ export function SignalEngine({
     return count;
   }, [signalHistory, nowClockMs]);
 
+  const journalCounters = useMemo(
+    () => computeJournalRiskCounters(journalEntries || [], nowClockMs),
+    [journalEntries, nowClockMs]
+  );
+
+  const effectiveConsecutiveLosses = Math.max(
+    consecutiveLosses,
+    journalCounters.consecutiveLosses
+  );
+  const effectiveDailyLossesCount = Math.max(
+    dailyLossesCount,
+    journalCounters.dailyLossesCount
+  );
+
   const effectiveTickAgeSec = useMemo(() => {
     if (typeof tickAgeSeconds === 'number' && Number.isFinite(tickAgeSeconds)) {
       if (!hasLiveTickRef.current) return tickAgeSeconds;
@@ -614,9 +669,12 @@ export function SignalEngine({
         marketContext,
         upcomingEvents: marketEvents,
         userState: {
-          consecutiveLosses,
-          dailyLossesCount,
+          consecutiveLosses: effectiveConsecutiveLosses,
+          lossStreakBreak,
+          dailyLossesCount: effectiveDailyLossesCount,
           dailyLossLimitCount,
+          dailyLossUsd: journalCounters.dailyLossUsd,
+          dailyLossLimitUsd,
         },
         config: conditionsConfig,
       }),
@@ -628,9 +686,12 @@ export function SignalEngine({
       nowClockMs,
       marketContext,
       marketEvents,
-      consecutiveLosses,
-      dailyLossesCount,
+      effectiveConsecutiveLosses,
+      lossStreakBreak,
+      effectiveDailyLossesCount,
       dailyLossLimitCount,
+      journalCounters.dailyLossUsd,
+      dailyLossLimitUsd,
       conditionsConfig,
     ]
   );
@@ -1601,15 +1662,30 @@ export function SignalEngine({
     <div className="space-y-3.5" id="signal-engine-cockpit">
       {/* 1. COMPACT TOP STATUS BAR */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3 shadow-xl font-mono text-xs">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
-            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isFeedActive ? 'bg-emerald-400 animate-pulse' : 'bg-rose-500'}`} />
+            <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${isFeedActive ? 'bg-emerald-400' : 'bg-rose-500'}`} />
             <span className="font-bold text-white text-xs sm:text-sm truncate">
               {activeAsset?.name || 'EUR/USD'} &bull; {analysisMode === 'quick' ? 'Quick Trade' : 'MT5 Trade Plan'}
             </span>
+            <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35 shrink-0">
+              Experimental
+            </span>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
+            {onNavigateToResults && (
+              <a
+                href="/results"
+                onClick={(e) => {
+                  e.preventDefault();
+                  onNavigateToResults();
+                }}
+                className="text-[11px] text-amber-300 hover:text-amber-200 underline whitespace-nowrap"
+              >
+                View /results
+              </a>
+            )}
             <span className="font-bold text-emerald-400">
               {isVIP ? 'VIP' : `${credits} CR`}
             </span>
@@ -2001,13 +2077,18 @@ export function SignalEngine({
         {!resultView || !signal ? (
           /* Standby State */
           <div className="text-center py-4 space-y-1.5">
-            <h3 className="font-bold text-white text-xs sm:text-sm font-mono uppercase tracking-wide">
-              {analysisMode === 'quick' ? 'Quick Trade Ready' : 'MT5 Trade Plan Ready'}
-            </h3>
+            <div className="flex items-center justify-center gap-2">
+              <h3 className="font-bold text-white text-xs sm:text-sm font-mono uppercase tracking-wide">
+                {analysisMode === 'quick' ? 'Quick Trade Scanner' : 'MT5 Trade Plan Scanner'}
+              </h3>
+              <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35">
+                Experimental
+              </span>
+            </div>
             <p className="text-xs text-slate-400 max-w-sm mx-auto">
               {analysisMode === 'quick'
-                ? 'Tap Scan below for a CALL, PUT, or WAIT decision based on live candles and ticks.'
-                : 'Tap Scan below for Entry, Stop-loss, TP1/TP2, Lot size, or WAIT.'}
+                ? 'Tap Scan below for an experimental CALL, PUT, or WAIT indicator summary (not a prediction).'
+                : 'Tap Scan below for an experimental Entry, Stop-loss, TP1/TP2, Lot size, or WAIT summary.'}
             </p>
           </div>
         ) : resultView.kind === 'BLOCKED' ? (
@@ -2020,16 +2101,35 @@ export function SignalEngine({
         ) : resultView.kind === 'WAIT' ? (
           /* WAIT RESULT: Verdict, One Plain Reason, Next Check Window — Nothing Else */
           <div data-testid="wait-result-card" className="space-y-2.5">
-            <div className="flex items-center gap-2.5">
-              <span
-                id="signal-direction-badge"
-                className="text-base sm:text-lg font-black font-mono px-3.5 py-1.5 rounded-xl text-amber-200 bg-amber-500/20 border border-amber-500/40"
-              >
-                {resultView.verdict.badge}
-              </span>
-              <span className="text-xs font-mono text-slate-400">
-                {signal.asset} &bull; {currentPlatform.name}
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span
+                  id="signal-direction-badge"
+                  className="text-base sm:text-lg font-black font-mono px-3.5 py-1.5 rounded-xl text-amber-200 bg-amber-500/20 border border-amber-500/40"
+                >
+                  {resultView.verdict.badge}
+                </span>
+                <span className="text-xs font-mono text-slate-400">
+                  {signal.asset} &bull; {currentPlatform.name}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 text-[10px] font-mono">
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35 font-bold uppercase">
+                  Experimental
+                </span>
+                {onNavigateToResults && (
+                  <a
+                    href="/results"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigateToResults();
+                    }}
+                    className="text-slate-400 hover:text-emerald-300 underline"
+                  >
+                    /results
+                  </a>
+                )}
+              </div>
             </div>
             <p className="text-xs sm:text-sm text-slate-200 leading-relaxed font-medium">
               {resultView.reason}
@@ -2043,21 +2143,40 @@ export function SignalEngine({
           <div data-testid="binary-result-card" className="space-y-3">
             {/* 1. Verdict Block */}
             <div className="flex items-start justify-between gap-2">
-              <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span
-                    id="signal-direction-badge"
-                    className={`text-base sm:text-lg font-black font-mono px-3.5 py-1 rounded-xl shadow-lg ${
-                      resultView.direction === 'CALL'
-                        ? 'text-slate-950 bg-emerald-400 shadow-emerald-400/20'
-                        : 'text-white bg-rose-500 shadow-rose-500/20'
-                    }`}
-                  >
-                    {resultView.verdict.badge}
-                  </span>
-                  <span className="text-xs font-mono font-bold text-slate-300">
-                    {signal.asset}
-                  </span>
+              <div className="space-y-1 flex-1 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      id="signal-direction-badge"
+                      className={`text-base sm:text-lg font-black font-mono px-3.5 py-1 rounded-xl shadow-lg ${
+                        resultView.direction === 'CALL'
+                          ? 'text-slate-950 bg-emerald-400 shadow-emerald-400/20'
+                          : 'text-white bg-rose-500 shadow-rose-500/20'
+                      }`}
+                    >
+                      {resultView.verdict.badge}
+                    </span>
+                    <span className="text-xs font-mono font-bold text-slate-300">
+                      {signal.asset}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] font-mono">
+                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35 font-bold uppercase">
+                      Experimental
+                    </span>
+                    {onNavigateToResults && (
+                      <a
+                        href="/results"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onNavigateToResults();
+                        }}
+                        className="text-slate-400 hover:text-emerald-300 underline"
+                      >
+                        /results
+                      </a>
+                    )}
+                  </div>
                 </div>
                 <p className="text-xs sm:text-sm text-white font-medium leading-snug">
                   {resultView.verdict.plainSentence}
@@ -2269,20 +2388,39 @@ export function SignalEngine({
 
             {/* 1. Verdict Block */}
             <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  id="signal-direction-badge"
-                  className={`text-base sm:text-lg font-black font-mono px-3.5 py-1 rounded-xl shadow-lg ${
-                    resultView.direction === 'BUY'
-                      ? 'text-slate-950 bg-emerald-400 shadow-emerald-400/20'
-                      : 'text-white bg-rose-500 shadow-rose-500/20'
-                  }`}
-                >
-                  {resultView.verdict.badge}
-                </span>
-                <span className="text-xs font-mono font-bold text-slate-300">
-                  {signal.asset} &bull; {signal.timeframe.toUpperCase()}
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    id="signal-direction-badge"
+                    className={`text-base sm:text-lg font-black font-mono px-3.5 py-1 rounded-xl shadow-lg ${
+                      resultView.direction === 'BUY'
+                        ? 'text-slate-950 bg-emerald-400 shadow-emerald-400/20'
+                        : 'text-white bg-rose-500 shadow-rose-500/20'
+                    }`}
+                  >
+                    {resultView.verdict.badge}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-slate-300">
+                    {signal.asset} &bull; {signal.timeframe.toUpperCase()}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 text-[10px] font-mono">
+                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/35 font-bold uppercase">
+                    Experimental
+                  </span>
+                  {onNavigateToResults && (
+                    <a
+                      href="/results"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        onNavigateToResults();
+                      }}
+                      className="text-slate-400 hover:text-emerald-300 underline"
+                    >
+                      /results
+                    </a>
+                  )}
+                </div>
               </div>
               <p className="text-xs sm:text-sm text-white font-medium leading-snug">
                 {resultView.verdict.plainSentence}
@@ -2470,7 +2608,7 @@ export function SignalEngine({
             <span className="text-[10px] font-mono text-slate-500">Lockout Engaged</span>
           </div>
           <p className="text-xs text-slate-400">
-            Log trade outcome to unlock the next computation and recalibrate algorithmic momentum weights.
+            Log outcome to unlock the next experimental scan.
           </p>
 
           <div className="grid grid-cols-2 gap-2 pt-1 font-mono">

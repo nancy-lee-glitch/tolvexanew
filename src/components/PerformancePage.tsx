@@ -3,11 +3,12 @@ import { useBrand } from '../utils/brand.ts';
 
 interface PerformancePageProps {
   onLaunchCockpit: () => void;
+  onNavigateToResults?: () => void;
   onOpenPricing?: () => void;
   onGetStarted?: () => void;
 }
 
-export function PerformancePage({ onLaunchCockpit }: PerformancePageProps) {
+export function PerformancePage({ onLaunchCockpit, onNavigateToResults }: PerformancePageProps) {
   const { siteName } = useBrand();
   return (
     <div className="max-w-5xl mx-auto space-y-6 font-mono text-xs animate-in fade-in duration-200">
@@ -26,7 +27,16 @@ export function PerformancePage({ onLaunchCockpit }: PerformancePageProps) {
             </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {onNavigateToResults && (
+              <button
+                type="button"
+                onClick={onNavigateToResults}
+                className="py-2 px-4 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-300 font-bold transition cursor-pointer"
+              >
+                What our tests found (/results) &rarr;
+              </button>
+            )}
             <button
               type="button"
               onClick={onLaunchCockpit}
