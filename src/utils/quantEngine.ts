@@ -1118,7 +1118,7 @@ export function analyzeMarketConfluence(
 
   const effectiveMode: AnalysisMode =
     mode ||
-    (['auto', '1m', '2m', '3m', '5m'].includes(activeTimeframe) ? 'quick' : 'mt5');
+    (['auto', '1m', '2m', '3m', '4m', '5m'].includes(activeTimeframe) ? 'quick' : 'mt5');
 
   const gateResult = evaluateConfluenceGate({
     prices: safePrices,
@@ -1267,6 +1267,9 @@ export function calculateSafeCloseAnalysis(
   } else if (activeTimeframe === '3m') {
     recommendedSeconds = 130;
     profitTargetPips = 9.5;
+  } else if (activeTimeframe === '4m') {
+    recommendedSeconds = 155;
+    profitTargetPips = 10.75;
   } else if (activeTimeframe === '5m') {
     recommendedSeconds = 180;
     profitTargetPips = 12.0;

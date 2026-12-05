@@ -55,8 +55,8 @@ export const TOUR_STEPS: TourStep[] = [
     fallbackSelectors: ['[data-tour="timeframe-selector"]', '#timeframe-grid'],
     title: '4. Select Operational Horizon',
     description:
-      'In Binary mode, choose Auto or a fixed 1m, 2m, 3m, or 5m expiry. In MT5 mode, switch between Intraday (M15 chart) and Swing (H1 chart) structure.',
-    tip: '1m expiries demand tighter micro-momentum; 3m and 5m weight M5 and M15 higher-timeframe confirmation.',
+      'In Binary mode, choose Auto or a fixed 1m, 2m, 3m, 4m, or 5m expiry. In MT5 mode, switch between Intraday (M15 chart) and Swing (H1 chart) structure.',
+    tip: '1m expiries demand tighter micro-momentum; 3m, 4m, and 5m weight M5 and M15 higher-timeframe confirmation.',
     badge: 'Step 4 of 9 • Horizons',
     shape: 'box',
     preferredPosition: 'bottom',

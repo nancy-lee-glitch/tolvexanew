@@ -35,7 +35,7 @@ export interface SafeCloseAnalysis {
 }
 
 export type SignalStrength = 'Low' | 'Medium' | 'High';
-export type BinaryExpiryWindow = '1m' | '2m' | '3m' | '5m';
+export type BinaryExpiryWindow = '1m' | '2m' | '3m' | '4m' | '5m';
 export type BinaryExpirySelection = BinaryExpiryWindow | 'auto';
 
 export interface SignalHistoryItem {
@@ -80,7 +80,7 @@ export interface VipScreenerAsset {
   volatility: 'LOW' | 'NORMAL' | 'HIGH';
   safetyRating: 'SAFE TO TRADE' | 'MODERATE RISK' | 'WAIT / VOLATILE';
   recommendedAction: 'CALL' | 'PUT' | 'WAIT';
-  bestTimeframe: '1m' | '2m' | '3m' | '5m' | 'M15' | 'H1';
+  bestTimeframe: '1m' | '2m' | '3m' | '4m' | '5m' | 'M15' | 'H1';
   confluenceScore: number;
   strength: SignalStrength;
   safeCloseTiming: string;

@@ -209,7 +209,7 @@ function makeResearchFixture(generatedAt = '2026-12-01T12:00:00.000Z'): Research
             direction: 'CALL',
             strength: 'High',
             entryPrice: 1.11,
-            outcomesByHorizon: { '1m': true, '2m': true, '3m': true, '5m': false },
+            outcomesByHorizon: { '1m': true, '2m': true, '3m': true, '4m': true, '5m': false },
           },
         ],
       },

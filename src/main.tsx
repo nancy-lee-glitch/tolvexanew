@@ -20,7 +20,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary fallbackTitle="Application Shell Ready">
+    <ErrorBoundary variant="root" fallbackTitle="Something went wrong loading the app">
       <App />
     </ErrorBoundary>
   </StrictMode>,

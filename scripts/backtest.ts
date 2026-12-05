@@ -176,7 +176,15 @@ export function runBacktest(ticks: number[], config: BacktestConfig): BacktestRe
     }));
 
     const backtestExpiry =
-      expirySeconds >= 300 ? '5m' : expirySeconds >= 180 ? '3m' : expirySeconds >= 120 ? '2m' : '1m';
+      expirySeconds >= 300
+        ? '5m'
+        : expirySeconds >= 240
+        ? '4m'
+        : expirySeconds >= 180
+        ? '3m'
+        : expirySeconds >= 120
+        ? '2m'
+        : '1m';
     const signal = analyzeBinarySignal({
       asset,
       platform: 'deriv_binary',

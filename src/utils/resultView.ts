@@ -214,6 +214,7 @@ export function getTimeframePeriodSeconds(tfOrExpiry: string | undefined): numbe
   if (norm === '1m') return 60;
   if (norm === '2m') return 120;
   if (norm === '3m') return 180;
+  if (norm === '4m') return 240;
   if (norm === '5m') return 300;
   if (norm === '15m' || norm === 'm15') return 900;
   if (norm === '30m' || norm === 'm30') return 1800;
@@ -238,6 +239,7 @@ function formatExpiryDurationPhrase(expiryRaw: string): string {
   if (norm === '1m') return '1 minute';
   if (norm === '2m') return '2 minutes';
   if (norm === '3m') return '3 minutes';
+  if (norm === '4m') return '4 minutes';
   if (norm === '5m') return '5 minutes';
   return norm || 'next expiry';
 }
@@ -247,6 +249,7 @@ function formatExpiryHyphenDuration(expiryRaw: string): string {
   if (norm === '1m') return '1-minute';
   if (norm === '2m') return '2-minute';
   if (norm === '3m') return '3-minute';
+  if (norm === '4m') return '4-minute';
   if (norm === '5m') return '5-minute';
   return norm || 'short-expiry';
 }
@@ -256,6 +259,7 @@ function formatExpiryTileLabel(expiryRaw: string): string {
   if (norm === '1m') return '1 MIN';
   if (norm === '2m') return '2 MIN';
   if (norm === '3m') return '3 MIN';
+  if (norm === '4m') return '4 MIN';
   if (norm === '5m') return '5 MIN';
   return norm.toUpperCase();
 }

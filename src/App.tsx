@@ -721,7 +721,9 @@ export default function App() {
       )}
 
       {/* Top Floating Market Radar */}
-      <MarketRadar />
+      <ErrorBoundary variant="panel" panelName="Market Schedule Bar">
+        <MarketRadar />
+      </ErrorBoundary>
 
       {/* Global Navigation Header (Safe-Area Aware) */}
       <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80 px-3.5 sm:px-6 py-3 pt-[max(env(safe-area-inset-top,0px),12px)]">
@@ -874,7 +876,9 @@ export default function App() {
 
             {/* PWA In-App Install Button (Desktop/Tablet) */}
             <div className="hidden sm:block">
-              <PWAInstallButton />
+              <ErrorBoundary variant="panel" panelName="Install App">
+                <PWAInstallButton />
+              </ErrorBoundary>
             </div>
 
             {/* Interactive Guided Tour (Desktop/Tablet; lives under More on mobile) */}
@@ -954,7 +958,9 @@ export default function App() {
       <main className="flex-1 w-full max-w-none md:max-w-6xl mx-0 md:mx-auto px-2.5 sm:px-4 py-2 sm:py-4 pb-28 md:pb-6 overflow-visible">
         {isDebugMode && (
           <div className="mb-4">
-            <DebugDiagnosticsPanel />
+            <ErrorBoundary variant="panel" panelName="Debug Diagnostics">
+              <DebugDiagnosticsPanel />
+            </ErrorBoundary>
           </div>
         )}
         {/* VIEW 1: LANDING PAGE */}
@@ -996,7 +1002,6 @@ export default function App() {
           ];
 
           return (
-          <ErrorBoundary fallbackTitle="Trading Cockpit Initializing...">
             <div className="max-w-xl mx-auto space-y-3.5 animate-in fade-in duration-200">
               {/* Quick Context Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl px-4 py-2.5 font-mono text-xs">
@@ -1076,50 +1081,56 @@ export default function App() {
 
               {/* Full-Width Trading Conditions Gate Banner at Top of Cockpit */}
               {(cockpitTab === 'briefing' || cockpitTab === 'scanner') && (
-                <ConditionsBanner
-                  assessment={resolvedConditions}
-                  isExpanded={conditionsExpanded}
-                  onToggleExpand={() => setConditionsExpanded((v) => !v)}
-                  assetName={activeAsset.name}
-                />
+                <ErrorBoundary variant="panel" panelName="Trading Conditions" resetKey={activeAsset.symbol}>
+                  <ConditionsBanner
+                    assessment={resolvedConditions}
+                    isExpanded={conditionsExpanded}
+                    onToggleExpand={() => setConditionsExpanded((v) => !v)}
+                    assetName={activeAsset.name}
+                  />
+                </ErrorBoundary>
               )}
 
               {/* Deriv WebSocket Ticker & Asset Switcher */}
               {(cockpitTab === 'briefing' || cockpitTab === 'scanner') && (
-                <LiveTicker
-                  activeAsset={activeAsset}
-                  onAssetChange={setActiveAsset}
-                  onPriceUpdate={setCurrentPrice}
-                  onTicksUpdate={setLiveTicks}
-                  isVIP={isVIP || Boolean(user?.is_vip)}
-                  onOpenVipRadar={() => setIsVipRadarOpen(true)}
-                  onFeedStatusChange={(active, status, ageSec) => {
-                    setIsFeedActive(active);
-                    setFeedHealthStatus(status);
-                    if (typeof ageSec === 'number') setTickAgeSeconds(ageSec);
-                  }}
-                  user={user}
-                  signal={cockpitTab === 'scanner' ? activeChartSignal : null}
-                  marketContext={activeMarketContext}
-                  analysisProfile={activeAnalysisProfile}
-                  onClearSignal={handleClearChartSignal}
-                />
+                <ErrorBoundary variant="panel" panelName="Price Chart & Feed" resetKey={activeAsset.symbol}>
+                  <LiveTicker
+                    activeAsset={activeAsset}
+                    onAssetChange={setActiveAsset}
+                    onPriceUpdate={setCurrentPrice}
+                    onTicksUpdate={setLiveTicks}
+                    isVIP={isVIP || Boolean(user?.is_vip)}
+                    onOpenVipRadar={() => setIsVipRadarOpen(true)}
+                    onFeedStatusChange={(active, status, ageSec) => {
+                      setIsFeedActive(active);
+                      setFeedHealthStatus(status);
+                      if (typeof ageSec === 'number') setTickAgeSeconds(ageSec);
+                    }}
+                    user={user}
+                    signal={cockpitTab === 'scanner' ? activeChartSignal : null}
+                    marketContext={activeMarketContext}
+                    analysisProfile={activeAnalysisProfile}
+                    onClearSignal={handleClearChartSignal}
+                  />
+                </ErrorBoundary>
               )}
 
               {/* TAB 1: MARKET BRIEFING (Default, free for everyone, 0 credits) */}
               {cockpitTab === 'briefing' && (
-                <BriefingCard
-                  briefing={marketBriefing}
-                  marketContext={activeMarketContext}
-                  isLoading={briefingLoading}
-                  feedStatus={feedHealthStatus}
-                  siteName={siteSettings.siteName}
-                />
+                <ErrorBoundary variant="panel" panelName="Market Briefing" resetKey={`briefing:${activeAsset.symbol}`}>
+                  <BriefingCard
+                    briefing={marketBriefing}
+                    marketContext={activeMarketContext}
+                    isLoading={briefingLoading}
+                    feedStatus={feedHealthStatus}
+                    siteName={siteSettings.siteName}
+                  />
+                </ErrorBoundary>
               )}
 
               {/* TAB 2: SETUP SCANNER (EXPERIMENTAL) */}
               {cockpitTab === 'scanner' && (
-                <>
+                <ErrorBoundary variant="panel" panelName="Setup Scanner" resetKey={`scanner:${activeAsset.symbol}`}>
                   <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono">
                     <div className="text-amber-200">
                       <span className="font-bold">Experimental Setup Scanner:</span> technical
@@ -1158,81 +1169,86 @@ export default function App() {
                   />
 
                   <RiskAdvisor />
-                </>
+                </ErrorBoundary>
               )}
 
               {/* TAB 3: RISK TOOLKIT (Free for everyone) */}
               {cockpitTab === 'risk' && (
-                <RiskToolkitTab
-                  activeAsset={activeAsset}
-                  currentPrice={currentPrice}
-                  user={user}
-                  onOpenAuth={(mode) => setAuthModalMode(mode)}
-                  onUserProfileUpdated={(nextProfile) => {
-                    setUser((prev) =>
-                      prev ? { ...prev, trading_profile: nextProfile } : prev
-                    );
-                  }}
-                />
+                <ErrorBoundary variant="panel" panelName="Risk Toolkit" resetKey={`risk:${activeAsset.symbol}`}>
+                  <RiskToolkitTab
+                    activeAsset={activeAsset}
+                    currentPrice={currentPrice}
+                    user={user}
+                    onOpenAuth={(mode) => setAuthModalMode(mode)}
+                    onUserProfileUpdated={(nextProfile) => {
+                      setUser((prev) =>
+                        prev ? { ...prev, trading_profile: nextProfile } : prev
+                      );
+                    }}
+                  />
+                </ErrorBoundary>
               )}
 
               {/* TAB 4: JOURNAL (Private per-user RLS table) */}
               {cockpitTab === 'journal' && (
-                <JournalTab
-                  user={user}
-                  isVIP={isVIP || Boolean(user?.is_vip)}
-                  activeAsset={activeAsset}
-                  onOpenAuth={(mode) => setAuthModalMode(mode)}
-                  onOpenPricing={() => setCurrentPage('pricing')}
-                  onEntriesChange={setJournalEntries}
-                />
+                <ErrorBoundary variant="panel" panelName="Trade Journal" resetKey={`journal:${user?.id ?? 'guest'}`}>
+                  <JournalTab
+                    user={user}
+                    isVIP={isVIP || Boolean(user?.is_vip)}
+                    activeAsset={activeAsset}
+                    onOpenAuth={(mode) => setAuthModalMode(mode)}
+                    onOpenPricing={() => setCurrentPage('pricing')}
+                    onEntriesChange={setJournalEntries}
+                  />
+                </ErrorBoundary>
               )}
 
               {/* TAB 5: LEARN (8 plain-English lessons + 3-question quizzes) */}
               {cockpitTab === 'learn' && (
-                <div className="space-y-4">
-                  <LearnTab
-                    user={user}
-                    onLessonsReadChange={(lessonIds) => {
-                      setUser((prev) =>
-                        prev ? { ...prev, lessons_read: lessonIds } : prev
-                      );
-                    }}
-                  />
+                <ErrorBoundary variant="panel" panelName="Learn Center" resetKey={`learn:${user?.id ?? 'guest'}`}>
+                  <div className="space-y-4">
+                    <LearnTab
+                      user={user}
+                      onLessonsReadChange={(lessonIds) => {
+                        setUser((prev) =>
+                          prev ? { ...prev, lessons_read: lessonIds } : prev
+                        );
+                      }}
+                    />
 
-                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-                    <span className="text-slate-400">More study &amp; verification pages:</span>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedArticle(null);
-                          navigateToPage('blog');
-                        }}
-                        className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
-                      >
-                        Research Blog
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage('about')}
-                        className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
-                      >
-                        About &amp; Methodology
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => navigateToPage('results')}
-                        className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-emerald-300 font-bold hover:bg-slate-800 transition cursor-pointer"
-                      >
-                        View /results
-                      </button>
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+                      <span className="text-slate-400">More study &amp; verification pages:</span>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedArticle(null);
+                            navigateToPage('blog');
+                          }}
+                          className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
+                        >
+                          Research Blog
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigateToPage('about')}
+                          className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
+                        >
+                          About &amp; Methodology
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => navigateToPage('results')}
+                          className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-emerald-300 font-bold hover:bg-slate-800 transition cursor-pointer"
+                        >
+                          View /results
+                        </button>
+                      </div>
                     </div>
                   </div>
-                </div>
+                </ErrorBoundary>
               )}
             </div>
-          </ErrorBoundary>
           );
         })()}
 
@@ -1298,51 +1314,73 @@ export default function App() {
         {/* VIEW 6: MASTER ADMIN COMMAND CENTER (RESTRICTED GATEWAY) */}
         {currentPage === 'admin' && (
           <div className="max-w-5xl mx-auto animate-in fade-in duration-200">
-            <React.Suspense
-              fallback={
-                <div className="flex items-center justify-center min-h-[360px] text-slate-400 font-mono text-xs">
-                  <div className="flex items-center gap-2.5 p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                    <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
-                    <span>Loading Admin Controls...</span>
+            <ErrorBoundary variant="panel" panelName="Admin Center" resetKey={currentPage}>
+              <React.Suspense
+                fallback={
+                  <div className="flex items-center justify-center min-h-[360px] text-slate-400 font-mono text-xs">
+                    <div className="flex items-center gap-2.5 p-4 rounded-2xl bg-slate-900 border border-slate-800">
+                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
+                      <span>Loading Admin Controls...</span>
+                    </div>
                   </div>
-                </div>
-              }
-            >
-              <AdminCenter
-                user={user}
-                onUserUpdated={handleUserUpdated}
-                onExitAdmin={() => setCurrentPage('cockpit')}
-                onlineUsers={onlineUsers}
-              />
-            </React.Suspense>
+                }
+              >
+                <AdminCenter
+                  user={user}
+                  onUserUpdated={handleUserUpdated}
+                  onExitAdmin={() => setCurrentPage('cockpit')}
+                  onlineUsers={onlineUsers}
+                />
+              </React.Suspense>
+            </ErrorBoundary>
           </div>
         )}
       </main>
 
-      {/* Global Auth Modal (Register / Login / 30-Day VIP Profile) */}
-      <AuthModal
-        mode={authModalMode}
-        user={user}
-        onClose={() => setAuthModalMode(null)}
-        onUserUpdated={handleUserUpdated}
-        onNavigateToCheckout={() => setCurrentPage('pricing')}
-      />
+      {/* Global Auth Modal (Register / Login / Profile) */}
+      {authModalMode && (
+        <ErrorBoundary
+          variant="panel"
+          panelName="Account Modal"
+          resetKey={authModalMode}
+          onClose={() => setAuthModalMode(null)}
+        >
+          <AuthModal
+            mode={authModalMode}
+            user={user}
+            onClose={() => setAuthModalMode(null)}
+            onUserUpdated={handleUserUpdated}
+            onNavigateToCheckout={() => setCurrentPage('pricing')}
+          />
+        </ErrorBoundary>
+      )}
 
-      {/* Real-time VIP Safe Market Screener / Radar Modal */}
-      <VipSafeRadarModal
-        isOpen={isVipRadarOpen}
-        onClose={() => setIsVipRadarOpen(false)}
-        isVIP={isVIP || Boolean(user?.is_vip)}
-        onSelectAsset={(asset) => {
-          setActiveAsset(asset);
-          setIsVipRadarOpen(false);
-          setCurrentPage('cockpit');
-        }}
-        onUpgradeVip={() => {
-          setIsVipRadarOpen(false);
-          setCurrentPage('pricing');
-        }}
-      />
+      {/* Market Radar Conditions Ranking Modal */}
+      {isVipRadarOpen && (
+        <ErrorBoundary
+          variant="panel"
+          panelName="Market Radar"
+          resetKey={isVipRadarOpen ? 'open' : 'closed'}
+          onClose={() => setIsVipRadarOpen(false)}
+        >
+          <VipSafeRadarModal
+            isOpen={isVipRadarOpen}
+            onClose={() => setIsVipRadarOpen(false)}
+            isVIP={isVIP || Boolean(user?.is_vip)}
+            feedStatus={feedHealthStatus}
+            userState={cockpitUserState}
+            onSelectAsset={(asset) => {
+              setActiveAsset(asset);
+              setIsVipRadarOpen(false);
+              setCurrentPage('cockpit');
+            }}
+            onUpgradeVip={() => {
+              setIsVipRadarOpen(false);
+              setCurrentPage('pricing');
+            }}
+          />
+        </ErrorBoundary>
+      )}
 
       {/* Global Footer */}
       <footer className="border-t border-slate-900 bg-slate-950/80 px-4 py-6 font-mono text-xs text-slate-400">
@@ -1512,7 +1550,7 @@ export default function App() {
           <span className="text-xs tracking-tight mt-0.5">Cockpit</span>
         </button>
 
-        {/* 2. Safe Radar (with VIP indicator) */}
+        {/* 2. Market Radar */}
         <button
           type="button"
           data-tour="radar-control"
@@ -1520,17 +1558,12 @@ export default function App() {
             setIsVipRadarOpen(true);
             setIsMobileMoreOpen(false);
           }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl text-amber-400 hover:text-amber-300 transition active:scale-95 relative"
+          className="flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl text-emerald-400 hover:text-emerald-300 transition active:scale-95 relative"
         >
           <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
           </svg>
           <span className="text-xs tracking-tight mt-0.5">Radar</span>
-          {(!user?.is_vip && !isVIP) ? (
-            <span className="absolute top-1.5 right-4 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-slate-950 animate-pulse" />
-          ) : (
-            <span className="absolute top-1.5 right-4 text-[10px] bg-amber-500/30 text-amber-300 px-1 rounded font-bold">★</span>
-          )}
         </button>
 
         {/* 3. VIP & Pricing */}
@@ -1586,221 +1619,237 @@ export default function App() {
 
       {/* Mobile More Bottom Sheet Drawer */}
       {isMobileMoreOpen && (
-        <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-          <div
-            className="fixed inset-0"
-            onClick={() => setIsMobileMoreOpen(false)}
-          />
-          <div className="relative bg-slate-900 border-t border-slate-800 rounded-t-3xl p-4 pb-8 space-y-3 shadow-2xl max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <div className="flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                <span className="font-bold text-white text-sm font-mono uppercase tracking-wide">
-                  Navigation &amp; Controls
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsMobileMoreOpen(false)}
-                className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentPage('landing');
-                  setIsMobileMoreOpen(false);
-                }}
-                className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                  currentPage === 'landing'
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>🏠</span>
-                <span>Overview</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedArticle(null);
-                  setCurrentPage('blog');
-                  setIsMobileMoreOpen(false);
-                }}
-                className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                  currentPage === 'blog'
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>📰</span>
-                <span>Research Blog</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentPage('about');
-                  setIsMobileMoreOpen(false);
-                }}
-                className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                  currentPage === 'about'
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>🔬</span>
-                <span>Methodology</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentPage('performance');
-                  setIsMobileMoreOpen(false);
-                }}
-                className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                  currentPage === 'performance'
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>📊</span>
-                <span>Performance</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentPage('terms');
-                  setIsMobileMoreOpen(false);
-                }}
-                className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                  currentPage === 'terms' || currentPage === 'privacy' || currentPage === 'risk' || currentPage === 'cookies'
-                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                }`}
-              >
-                <span>⚖️</span>
-                <span>Legal &amp; Risk</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setIsTutorialOpen(true);
-                  setIsMobileMoreOpen(false);
-                }}
-                className="p-3 rounded-xl border bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 flex items-center gap-2.5 transition"
-              >
-                <span>💡</span>
-                <span>Take App Tour</span>
-              </button>
-            </div>
-
-            {/* External Partner Broker CTAs (When enabled in Admin) */}
-            {brokersSettings.brokers.deriv.enabled && (
-              <a
-                href={resolveBrokerDestinationUrl('deriv', brokersSettings.brokers.deriv.referralUrl)}
-                target={brokersSettings.brokers.deriv.openInNewTab ? '_blank' : '_self'}
-                rel="noopener noreferrer"
-                onClick={() => setIsMobileMoreOpen(false)}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-rose-500/20"
-              >
-                <span>⚡</span>
-                <span>{brokersSettings.brokers.deriv.label || 'Open Deriv'}</span>
-                <span>↗</span>
-              </a>
-            )}
-
-            {brokersSettings.brokers.expertOption.enabled && (
-              <a
-                href={resolveBrokerDestinationUrl('expert_option', brokersSettings.brokers.expertOption.referralUrl)}
-                target={brokersSettings.brokers.expertOption.openInNewTab ? '_blank' : '_self'}
-                rel="noopener noreferrer"
-                onClick={() => setIsMobileMoreOpen(false)}
-                className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20"
-              >
-                <span>⚡</span>
-                <span>{brokersSettings.brokers.expertOption.label || 'Open ExpertOption'}</span>
-                <span>↗</span>
-              </a>
-            )}
-
-            {/* Master Admin Portal button for logged-in Admin */}
-            {user?.role === 'ADMIN' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setCurrentPage('admin');
-                  setIsMobileMoreOpen(false);
-                }}
-                className="w-full py-3 px-4 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 hover:bg-amber-500/30 transition"
-              >
-                <span>👑</span>
-                <span>Master Admin Command Center</span>
-              </button>
-            )}
-
-            {/* User Session Footer */}
-            <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-              {user ? (
-                <>
-                  <span className="truncate max-w-[150px]">Signed in as: <strong className="text-white">{user.username}</strong></span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalMode('profile');
-                      setIsMobileMoreOpen(false);
-                    }}
-                    className="text-emerald-400 hover:underline font-bold"
-                  >
-                    Manage Profile &rarr;
-                  </button>
-                </>
-              ) : (
-                <div className="flex items-center justify-between w-full gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalMode('register');
-                      setIsMobileMoreOpen(false);
-                    }}
-                    className="py-2 px-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-black rounded-lg text-xs"
-                  >
-                    Create Free Account
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthModalMode('login');
-                      setIsMobileMoreOpen(false);
-                    }}
-                    className="text-emerald-400 hover:underline font-bold text-xs"
-                  >
-                    Sign In &rarr;
-                  </button>
+        <ErrorBoundary
+          variant="panel"
+          panelName="Navigation Drawer"
+          resetKey={isMobileMoreOpen ? 'open' : 'closed'}
+          onClose={() => setIsMobileMoreOpen(false)}
+        >
+          <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
+            <div
+              className="fixed inset-0"
+              onClick={() => setIsMobileMoreOpen(false)}
+            />
+            <div className="relative bg-slate-900 border-t border-slate-800 rounded-t-3xl p-4 pb-8 space-y-3 shadow-2xl max-h-[80vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                  <span className="font-bold text-white text-sm font-mono uppercase tracking-wide">
+                    Navigation &amp; Controls
+                  </span>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('landing');
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
+                    currentPage === 'landing'
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
+                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span>🏠</span>
+                  <span>Overview</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedArticle(null);
+                    setCurrentPage('blog');
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
+                    currentPage === 'blog'
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
+                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span>📰</span>
+                  <span>Research Blog</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('about');
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
+                    currentPage === 'about'
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
+                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span>🔬</span>
+                  <span>Methodology</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('performance');
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
+                    currentPage === 'performance'
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
+                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span>📊</span>
+                  <span>Performance</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('terms');
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
+                    currentPage === 'terms' || currentPage === 'privacy' || currentPage === 'risk' || currentPage === 'cookies'
+                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
+                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span>⚖️</span>
+                  <span>Legal &amp; Risk</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsTutorialOpen(true);
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className="p-3 rounded-xl border bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 flex items-center gap-2.5 transition"
+                >
+                  <span>💡</span>
+                  <span>Take App Tour</span>
+                </button>
+              </div>
+
+              {/* External Partner Broker CTAs (When enabled in Admin) */}
+              {brokersSettings.brokers.deriv.enabled && (
+                <a
+                  href={resolveBrokerDestinationUrl('deriv', brokersSettings.brokers.deriv.referralUrl)}
+                  target={brokersSettings.brokers.deriv.openInNewTab ? '_blank' : '_self'}
+                  rel="noopener noreferrer"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-rose-500/20"
+                >
+                  <span>⚡</span>
+                  <span>{brokersSettings.brokers.deriv.label || 'Open Deriv'}</span>
+                  <span>↗</span>
+                </a>
               )}
+
+              {brokersSettings.brokers.expertOption.enabled && (
+                <a
+                  href={resolveBrokerDestinationUrl('expert_option', brokersSettings.brokers.expertOption.referralUrl)}
+                  target={brokersSettings.brokers.expertOption.openInNewTab ? '_blank' : '_self'}
+                  rel="noopener noreferrer"
+                  onClick={() => setIsMobileMoreOpen(false)}
+                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20"
+                >
+                  <span>⚡</span>
+                  <span>{brokersSettings.brokers.expertOption.label || 'Open ExpertOption'}</span>
+                  <span>↗</span>
+                </a>
+              )}
+
+              {/* Master Admin Portal button for logged-in Admin */}
+              {user?.role === 'ADMIN' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCurrentPage('admin');
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className="w-full py-3 px-4 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 hover:bg-amber-500/30 transition"
+                >
+                  <span>👑</span>
+                  <span>Master Admin Command Center</span>
+                </button>
+              )}
+
+              {/* User Session Footer */}
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+                {user ? (
+                  <>
+                    <span className="truncate max-w-[150px]">Signed in as: <strong className="text-white">{user.username}</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthModalMode('profile');
+                        setIsMobileMoreOpen(false);
+                      }}
+                      className="text-emerald-400 hover:underline font-bold"
+                    >
+                      Manage Profile &rarr;
+                    </button>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between w-full gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthModalMode('register');
+                        setIsMobileMoreOpen(false);
+                      }}
+                      className="py-2 px-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-black rounded-lg text-xs"
+                    >
+                      Create Free Account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthModalMode('login');
+                        setIsMobileMoreOpen(false);
+                      }}
+                      className="text-emerald-400 hover:underline font-bold text-xs"
+                    >
+                      Sign In &rarr;
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
-        </div>
+        </ErrorBoundary>
       )}
 
       {/* Guided Walkthrough Coach Mark Tour */}
-      <GuidedTourCoachMark
-        isOpen={isTutorialOpen}
-        onClose={handleCloseTutorial}
-        onNavigateToPricing={() => setCurrentPage('pricing')}
-        currentPage={currentPage}
-        onSetPage={(page) => setCurrentPage(page as any)}
-        onOpenRadar={() => setIsVipRadarOpen(true)}
-      />
+      {isTutorialOpen && (
+        <ErrorBoundary
+          variant="panel"
+          panelName="Guided Tour"
+          resetKey={isTutorialOpen ? 'open' : 'closed'}
+          onClose={handleCloseTutorial}
+        >
+          <GuidedTourCoachMark
+            isOpen={isTutorialOpen}
+            onClose={handleCloseTutorial}
+            onNavigateToPricing={() => setCurrentPage('pricing')}
+            currentPage={currentPage}
+            onSetPage={(page) => setCurrentPage(page as any)}
+            onOpenRadar={() => setIsVipRadarOpen(true)}
+          />
+        </ErrorBoundary>
+      )}
 
       {/* Floating WhatsApp & Telegram Support Stack */}
       <FloatingSupportFAB settings={siteSettings} />

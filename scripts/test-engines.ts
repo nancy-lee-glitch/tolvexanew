@@ -271,7 +271,7 @@ console.log('\n2. Actionable CALL Signal & Shared SignalData Contract:');
   assert(res.engine === 'binary_v1', 'Shared contract sets engine="binary_v1"');
   assert(res.profile === 'BINARY_QUICK', 'Shared contract sets profile="BINARY_QUICK"');
   assert(res.enterWithinSeconds === 6, 'Enforces 6-second freshness window');
-  assert(['1m', '2m', '3m', '5m'].includes(res.expiry), `Valid binary expiry window selected (no legacy sub-1m): ${res.expiry}`);
+  assert(['1m', '2m', '3m', '4m', '5m'].includes(res.expiry), `Valid binary expiry window selected (no legacy sub-1m): ${res.expiry}`);
   assert(['Low', 'Medium', 'High'].includes(res.strength), `Strength uses qualitative words: ${res.strength}`);
   assert(Array.isArray(res.reasons) && res.reasons.length === 3, 'Includes exactly 3 plain-English reasons');
   assert(!('stopLoss' in res) && !('takeProfit1' in res) && !('lotSize' in res), 'No SL/TP/lot fields emitted for binary');
@@ -1665,10 +1665,11 @@ function runStage4EHorizonTests() {
   const bullTicks = makeTicks({ count: 20, startPrice: lastClose - 0.0004, step: 0.00003, endMs: PRIME_FX_NOW_MS });
 
   // 16a. Fixed user expiry choice is NEVER silently changed
-  const fixedChoices: Array<{ exp: '1m' | '2m' | '3m' | '5m'; sec: number }> = [
+  const fixedChoices: Array<{ exp: '1m' | '2m' | '3m' | '4m' | '5m'; sec: number }> = [
     { exp: '1m', sec: 60 },
     { exp: '2m', sec: 120 },
     { exp: '3m', sec: 180 },
+    { exp: '4m', sec: 240 },
     { exp: '5m', sec: 300 },
   ];
   for (const { exp, sec } of fixedChoices) {
@@ -1705,7 +1706,7 @@ function runStage4EHorizonTests() {
   });
   const legacyWindow = '30' + 's';
   assert(
-    autoOut.expiry !== legacyWindow && ['1m', '2m', '3m', '5m'].includes(autoOut.expiry),
+    autoOut.expiry !== legacyWindow && ['1m', '2m', '3m', '4m', '5m'].includes(autoOut.expiry),
     `Auto binary horizon picks only from 1m–5m (got ${autoOut.expiry})`
   );
 
@@ -2060,8 +2061,9 @@ function runStage4FPipBrandWordingTests() {
   assert(
     signalUi.includes("signal.direction !== 'WAIT'") &&
       signalUi.includes('Setup strength (not a win probability)') &&
-      radarModal.includes("recommendedAction !== 'WAIT'"),
-    'Setup strength label is strictly gated so it never appears on WAIT results'
+      !radarModal.includes('recommendedAction') &&
+      !radarModal.includes('SAFE TO TRADE'),
+    'Setup strength label is strictly gated on SignalEngine and directional claims are removed from Market Radar'
   );
 }
 
@@ -4188,7 +4190,7 @@ function runStage4KSafetyFixTests() {
     direction: 'CALL' as const,
     strength: 'High' as const,
     entryPrice: 1.09,
-    outcomesByHorizon: { '1m': true, '2m': true, '3m': true, '5m': true },
+    outcomesByHorizon: { '1m': true, '2m': true, '3m': true, '4m': true, '5m': true },
   }));
 
   const smallReport = generateBacktestReport({

@@ -10,9 +10,13 @@ interface SignalHistoryProps {
 
 export type HistoryFilterTab = 'ALL' | 'WON' | 'LOST';
 
-function formatHistoryHorizonLabel(timeframe: string): string {
+export function formatHistoryHorizonLabel(timeframe: string): string {
   const tf = (timeframe || '').trim();
-  if (tf.toLowerCase() === '30s') return '30s (Legacy)';
+  const lower = tf.toLowerCase();
+  if (lower === '30s') return '30s (Legacy)';
+  if (lower === '1m' || lower === '2m' || lower === '3m' || lower === '4m' || lower === '5m') {
+    return `${lower.slice(0, -1)} MIN`;
+  }
   return tf.toUpperCase();
 }
 
@@ -267,7 +271,7 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
                     <div className="flex items-center gap-1.5">
                       <span className="font-bold text-white text-xs">{sig.asset}</span>
                       <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 font-semibold border border-slate-700">
-                        {formatHistoryHorizonLabel(sig.timeframe)}
+                        {formatHistoryHorizonLabel(sig.expiry || sig.timeframe)}
                       </span>
                       <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800">
                         {profileLabel}

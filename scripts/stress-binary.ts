@@ -5,6 +5,7 @@
  * or labels noise as 'High'. Not a performance claim: real validation is the Stage 4 walk-forward backtest.
  */
 import { analyzeBinarySignal } from '../src/utils/engines/binaryEngine.ts';
+import type { BinaryExpiry, BinaryExpiryChoice } from '../src/utils/engines/types.ts';
 import type { AssetConfig, TimestampedTick } from '../src/types.ts';
 import type { Candle } from '../src/services/liveFeed.ts';
 
@@ -60,7 +61,7 @@ function candles(ticks: TimestampedTick[], sec: number, upTo: number): Candle[] 
   return [...m.values()];
 }
 
-function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig) {
+function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig, preferredExpiry: BinaryExpiryChoice = 'auto') {
   const t0 = Math.floor(Date.UTC(2026, 7, 12, 0, 0, 0) / 1000);
   const N = 14 * 3600;
   const ticks = market(kind, seed, N, t0);
@@ -69,6 +70,7 @@ function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig) {
   let win = 0;
   let loss = 0;
   const str: Record<'Low' | 'Medium' | 'High', number> = { Low: 0, Medium: 0, High: 0 };
+  const expCounts: Record<BinaryExpiry, number> = { '1m': 0, '2m': 0, '3m': 0, '4m': 0, '5m': 0 };
   const hiWin = { w: 0, n: 0 };
 
   for (let t = t0 + 5 * 3600; t < t0 + N - 400; t += 15) {
@@ -87,6 +89,7 @@ function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig) {
       ticks: past.slice(-120),
       feedStatus: 'LIVE',
       payoutPct: 85,
+      preferredExpiry,
       nowMs: t * 1000,
     });
 
@@ -101,6 +104,7 @@ function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig) {
 
     calls++;
     str[res.strength]++;
+    expCounts[res.expiry]++;
     const entry = ticks[idx].price;
     const exit = ticks[Math.min(N - 1, idx + res.expirySeconds)].price;
     const w = res.direction === 'CALL' ? exit > entry : exit < entry;
@@ -118,12 +122,18 @@ function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig) {
   const wr = dec ? (100 * win) / dec : NaN;
   const se = dec ? 100 * Math.sqrt(0.25 / dec) : NaN;
   console.log(
-    `${kind.padEnd(6)} seed ${seed}: signals=${calls} waits=${waits} (WAIT ${((100 * waits) / (waits + calls)).toFixed(0)}%)  strength=${JSON.stringify(str)}  decided=${dec} winrate=${wr.toFixed(1)}% (±${(1.96 * se).toFixed(1)} at 95%)  break-even 54.05%  | High-only: ${hiWin.n ? ((100 * hiWin.w) / hiWin.n).toFixed(1) : 'n/a'}% of ${hiWin.n}`
+    `${kind.padEnd(6)} seed ${seed} [${preferredExpiry}]: signals=${calls} waits=${waits} (WAIT ${((100 * waits) / (waits + calls)).toFixed(0)}%)  strength=${JSON.stringify(str)}  exp=${JSON.stringify(expCounts)}  decided=${dec} winrate=${wr.toFixed(1)}% (±${(1.96 * se).toFixed(1)} at 95%)  break-even 54.05%  | High-only: ${hiWin.n ? ((100 * hiWin.w) / hiWin.n).toFixed(1) : 'n/a'}% of ${hiWin.n}`
   );
 }
 
-for (const s of [1, 2, 3]) run('random', s, EURUSD_BENCHMARK);
-for (const s of [1, 2, 3]) run('trend', s, EURUSD_BENCHMARK);
+for (const s of [1, 2, 3]) run('random', s, EURUSD_BENCHMARK, 'auto');
+for (const s of [1, 2, 3]) run('trend', s, EURUSD_BENCHMARK, 'auto');
+
+console.log('\nFixed expiry stress sweep (seed 1, including 4m):');
+for (const exp of ['1m', '2m', '3m', '4m', '5m'] as const) {
+  run('random', 1, EURUSD_BENCHMARK, exp);
+  run('trend', 1, EURUSD_BENCHMARK, exp);
+}
 
 console.log('\nWAIT reasons (all runs):');
 console.log(JSON.stringify((globalThis as Record<string, unknown>).WH, null, 1));

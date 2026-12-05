@@ -121,6 +121,7 @@ export const BINARY_HORIZONS: Array<{
   { id: '1m', label: '1 MIN — Fast, higher risk', sub: '1 min expiry', desc: '1m fast expiry (higher risk)', seconds: 60 },
   { id: '2m', label: '2 MIN', sub: '2 min expiry', desc: '2m continuation expiry', seconds: 120 },
   { id: '3m', label: '3 MIN', sub: '3 min expiry', desc: '3m M5/M15 structure expiry', seconds: 180 },
+  { id: '4m', label: '4 MIN', sub: '4 min expiry', desc: '4m M5/M15 structure expiry', seconds: 240 },
   { id: '5m', label: '5 MIN', sub: '5 min expiry', desc: '5m M5 + M15 trend expiry', seconds: 300 },
 ];
 
@@ -138,6 +139,7 @@ const BINARY_EXPIRY_SEC_MAP: Record<BinaryExpiry, number> = {
   '1m': 60,
   '2m': 120,
   '3m': 180,
+  '4m': 240,
   '5m': 300,
 };
 
@@ -260,7 +262,7 @@ export function SignalEngine({
     onSignalOutput?.(null);
   };
 
-  // Separate analysis horizons for Binary ('auto' | '1m' | '2m' | '3m' | '5m') and MT5 ('M15' | 'H1')
+  // Separate analysis horizons for Binary ('auto' | '1m' | '2m' | '3m' | '4m' | '5m') and MT5 ('M15' | 'H1')
   const [binaryHorizon, setBinaryHorizon] = useState<BinaryExpiryChoice>('auto');
   const [mt5Horizon, setMt5Horizon] = useState<'M15' | 'H1'>('H1');
   const [mt5NowMs, setMt5NowMs] = useState<number>(() => Date.now());
@@ -1689,13 +1691,13 @@ export function SignalEngine({
             <span className="font-bold text-emerald-400">
               {isVIP ? 'VIP' : `${credits} CR`}
             </span>
-            {isVIP && (
+            {onOpenVipRadar && (
               <button
                 type="button"
                 onClick={onOpenVipRadar}
-                className="text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded font-bold hover:bg-amber-500/30 transition flex items-center gap-1"
+                className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded font-bold hover:bg-emerald-500/30 transition flex items-center gap-1 cursor-pointer"
               >
-                <span>⚡ VIP Radar</span>
+                <span>Market Radar</span>
               </button>
             )}
           </div>
@@ -1823,7 +1825,7 @@ export function SignalEngine({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5" id="timeframe-grid">
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5" id="timeframe-grid">
               {BINARY_HORIZONS.map((opt) => {
                 const isActive = opt.id === binaryHorizon;
                 return (

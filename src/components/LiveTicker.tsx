@@ -378,13 +378,13 @@ export function LiveTicker({
               id="vip-radar-screener-btn"
               data-tour="radar-control"
               onClick={onOpenVipRadar}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/20 to-amber-400/20 hover:from-amber-500/30 hover:to-amber-400/30 border border-amber-500/40 text-amber-400 font-mono text-xs font-black shadow-md shadow-amber-500/10 transition cursor-pointer"
-              title="Open Real-Time Trade Screener"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-400/20 hover:from-emerald-500/30 hover:to-teal-400/30 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-black shadow-md shadow-emerald-500/10 transition cursor-pointer"
+              title="Open Market Radar Conditions Ranking"
             >
-              <svg className="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
               </svg>
-              <span>VIP RADAR</span>
+              <span>Market Radar</span>
             </button>
           )}
 
@@ -534,15 +534,22 @@ export function LiveTicker({
 
       {/* 5. EXPANDABLE ASSET PICKER MODAL */}
       {showAssetPickerModal && (
-        <AssetPicker
-          activeAsset={activeAsset}
-          onSelectAsset={(asset) => {
-            onAssetChange(asset);
-            setShowAssetPickerModal(false);
-          }}
-          user={user}
+        <ErrorBoundary
+          variant="panel"
+          panelName="Asset Picker"
+          resetKey={showAssetPickerModal ? 'open' : 'closed'}
           onClose={() => setShowAssetPickerModal(false)}
-        />
+        >
+          <AssetPicker
+            activeAsset={activeAsset}
+            onSelectAsset={(asset) => {
+              onAssetChange(asset);
+              setShowAssetPickerModal(false);
+            }}
+            user={user}
+            onClose={() => setShowAssetPickerModal(false)}
+          />
+        </ErrorBoundary>
       )}
 
       {/* 6. HORIZONTAL QUICK TABS */}

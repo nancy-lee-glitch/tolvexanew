@@ -46,6 +46,7 @@ const EXPIRY_SECONDS: Record<BinaryExpiry, number> = {
   '1m': 60,
   '2m': 120,
   '3m': 180,
+  '4m': 240,
   '5m': 300,
 };
 
@@ -274,7 +275,7 @@ function determineTimeframeBias(candles: Candle[]): {
 }
 
 function isFixedExpiry(choice?: BinaryExpiryChoice): choice is BinaryExpiry {
-  return choice === '1m' || choice === '2m' || choice === '3m' || choice === '5m';
+  return choice === '1m' || choice === '2m' || choice === '3m' || choice === '4m' || choice === '5m';
 }
 
 function chooseDynamicExpiry(params: {
@@ -307,10 +308,16 @@ function chooseDynamicExpiry(params: {
       rationale: 'Auto selected 2m: moderate candle expansion supports a 2-minute continuation window.',
     };
   }
-  if (atrPercentile >= 18) {
+  if (atrPercentile >= 22) {
     return {
       expiry: '3m',
       rationale: 'Auto selected 3m: steadier volatility pace favors a 3-minute buffer against intrabar noise.',
+    };
+  }
+  if (atrPercentile >= 14) {
+    return {
+      expiry: '4m',
+      rationale: 'Auto selected 4m: moderate-calm volatility favors a 4-minute buffer aligned with M5/M15 structure.',
     };
   }
   return {
@@ -606,10 +613,12 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
 
   // Horizon-sensitive directional weighting:
   // - 1m weights M1 EMA/RSI & 60s micro-momentum tighter
-  // - 3m & 5m weight M5/M15 higher-timeframe alignment more heavily
-  const isLongHorizon = fixedExpiry === '3m' || fixedExpiry === '5m';
-  const m15Weight = fixedExpiry === '5m' ? 28 : fixedExpiry === '3m' ? 26 : fixedExpiry === '1m' ? 18 : 22;
-  const m5Weight = fixedExpiry === '5m' ? 22 : fixedExpiry === '3m' ? 18 : fixedExpiry === '1m' ? 12 : 14;
+  // - 3m, 4m & 5m weight M5/M15 higher-timeframe alignment more heavily (4m interpolated halfway between 3m and 5m)
+  const isLongHorizon = fixedExpiry === '3m' || fixedExpiry === '4m' || fixedExpiry === '5m';
+  const m15Weight =
+    fixedExpiry === '5m' ? 28 : fixedExpiry === '4m' ? 27 : fixedExpiry === '3m' ? 26 : fixedExpiry === '1m' ? 18 : 22;
+  const m5Weight =
+    fixedExpiry === '5m' ? 22 : fixedExpiry === '4m' ? 20 : fixedExpiry === '3m' ? 18 : fixedExpiry === '1m' ? 12 : 14;
   const m1EmaWeight = fixedExpiry === '1m' ? 20 : isLongHorizon ? 14 : 18;
   const m1EmaWeakWeight = fixedExpiry === '1m' ? 11 : isLongHorizon ? 9 : 11;
   const tickWeight = fixedExpiry === '1m' ? 22 : isLongHorizon ? 12 : 18;
@@ -851,6 +860,25 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
     });
   }
 
+  if (fixedExpiry === '4m' && atrPct < 14) {
+    const reason = `Volatility is too quiet for a 4-minute trade (M1 ATR at ${atrPct}th percentile). Try 5 minutes or wait for expansion.`;
+    return buildWaitResult({
+      input,
+      nowMs,
+      entryPrice: latestPrice,
+      payoutPct,
+      rawScore: Math.min(rawScore, 55),
+      expiry,
+      whyNotTrade: reason,
+      reasons: [
+        reason,
+        'Compressed volatility leaves 4-minute expiries vulnerable to flat pin risk around strike.',
+        'Try 5 minutes or wait for M1/M5 range expansion.',
+      ],
+      inputsSnapshot: { ...snapshot, blocker: 'EXPIRY_4M_TOO_QUIET' },
+    });
+  }
+
   if (atrPct > 96) {
     const reason = `Extreme volatility spike (M1 ATR at ${atrPct}th percentile) — unstable whipsaw conditions.`;
     return buildWaitResult({
@@ -947,6 +975,25 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
         'Wait for M5 EMA alignment or switch horizon to Auto.',
       ],
       inputsSnapshot: { ...snapshot, blocker: 'EXPIRY_3M_M5_ALIGNMENT' },
+    });
+  }
+
+  if (fixedExpiry === '4m' && !m5Agreed) {
+    const reason = `M5 timeframe (${m5Context.bias}) does not confirm ${candidateDirection} for a 4-minute trade. Wait for M5 alignment or switch to Auto.`;
+    return buildWaitResult({
+      input,
+      nowMs,
+      entryPrice: latestPrice,
+      payoutPct,
+      rawScore: Math.min(rawScore, 60),
+      expiry,
+      whyNotTrade: reason,
+      reasons: [
+        reason,
+        `4-minute expiries weight M5/M15 candle structure over short 1-minute bursts.`,
+        'Wait for M5 EMA alignment or switch horizon to Auto.',
+      ],
+      inputsSnapshot: { ...snapshot, blocker: 'EXPIRY_4M_M5_ALIGNMENT' },
     });
   }
 

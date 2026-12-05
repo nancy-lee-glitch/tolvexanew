@@ -1415,6 +1415,7 @@ const ALL_FIXED_EXPIRIES: Array<{ key: BinaryExpiry; sec: number }> = [
   { key: '1m', sec: 60 },
   { key: '2m', sec: 120 },
   { key: '3m', sec: 180 },
+  { key: '4m', sec: 240 },
   { key: '5m', sec: 300 },
 ];
 
@@ -1430,7 +1431,7 @@ export function runBinaryWalkForwardForSymbol(params: {
   const {
     asset,
     ticks,
-    modes = ['1m', '2m', '3m', '5m', 'auto'],
+    modes = ['1m', '2m', '3m', '4m', '5m', 'auto'],
   } = params;
 
   if (ticks.length < 100) {
@@ -1524,6 +1525,7 @@ export function runBinaryWalkForwardForSymbol(params: {
         '1m': null,
         '2m': null,
         '3m': null,
+        '4m': null,
         '5m': null,
       };
 
@@ -1709,7 +1711,7 @@ export function generateBacktestReport(params: {
   }
 
   const binaryAboveBe: string[] = [];
-  for (const mode of ['1m', '2m', '3m', '5m', 'auto'] as const) {
+  for (const mode of ['1m', '2m', '3m', '4m', '5m', 'auto'] as const) {
     const modeSignals = allBinarySignals.filter((s) => s.mode === mode);
     const nativeOutcomes = modeSignals
       .map((s) => s.outcomesByHorizon[s.chosenExpiry])
@@ -1888,11 +1890,11 @@ export function generateBacktestReport(params: {
   lines.push(`- **Caveat: 14 days is a small sample.** Groups with n < ${MIN_VERDICT_TRADES} display "not enough trades".`);
   lines.push('');
 
-  lines.push('### 3a. Binary Results by Mode (Native Chosen Expiry) and Multi-Horizon Comparison (@1m, @2m, @3m, @5m)');
+  lines.push('### 3a. Binary Results by Mode (Native Chosen Expiry) and Multi-Horizon Comparison (@1m, @2m, @3m, @4m, @5m)');
   lines.push('');
-  lines.push('| Mode | Signals (n) | Native Win Rate | 95% Wilson CI | Beats 80% / 85% / 90% BE? | @1m WR | @2m WR | @3m WR | @5m WR |');
-  lines.push('|---|---:|---:|---|---|---|---|---|---|');
-  for (const mode of ['1m', '2m', '3m', '5m', 'auto'] as const) {
+  lines.push('| Mode | Signals (n) | Native Win Rate | 95% Wilson CI | Beats 80% / 85% / 90% BE? | @1m WR | @2m WR | @3m WR | @4m WR | @5m WR |');
+  lines.push('|---|---:|---:|---|---|---|---|---|---|---|');
+  for (const mode of ['1m', '2m', '3m', '4m', '5m', 'auto'] as const) {
     const modeSignals = allBinarySignals.filter((s) => s.mode === mode);
     const native = computeBinaryStats(
       modeSignals
@@ -1908,12 +1910,15 @@ export function generateBacktestReport(params: {
     const s3 = computeBinaryStats(
       modeSignals.map((s) => s.outcomesByHorizon['3m']).filter((v): v is boolean => v !== null)
     );
+    const s4 = computeBinaryStats(
+      modeSignals.map((s) => s.outcomesByHorizon['4m']).filter((v): v is boolean => v !== null)
+    );
     const s5 = computeBinaryStats(
       modeSignals.map((s) => s.outcomesByHorizon['5m']).filter((v): v is boolean => v !== null)
     );
     const beatsLabel = formatBinaryBeatsLabel(native);
     lines.push(
-      `| ${mode} | ${native.sampleSize} | ${native.winRatePct.toFixed(2)}% | [${native.ciLowerPct}%, ${native.ciUpperPct}%] | ${beatsLabel} | ${s1.winRatePct.toFixed(2)}% (n=${s1.sampleSize}) | ${s2.winRatePct.toFixed(2)}% (n=${s2.sampleSize}) | ${s3.winRatePct.toFixed(2)}% (n=${s3.sampleSize}) | ${s5.winRatePct.toFixed(2)}% (n=${s5.sampleSize}) |`
+      `| ${mode} | ${native.sampleSize} | ${native.winRatePct.toFixed(2)}% | [${native.ciLowerPct}%, ${native.ciUpperPct}%] | ${beatsLabel} | ${s1.winRatePct.toFixed(2)}% (n=${s1.sampleSize}) | ${s2.winRatePct.toFixed(2)}% (n=${s2.sampleSize}) | ${s3.winRatePct.toFixed(2)}% (n=${s3.sampleSize}) | ${s4.winRatePct.toFixed(2)}% (n=${s4.sampleSize}) | ${s5.winRatePct.toFixed(2)}% (n=${s5.sampleSize}) |`
     );
   }
   lines.push('');
@@ -2005,7 +2010,7 @@ export function buildBacktestSummaryJson(params: {
   const start = allTimestamps.length > 0 ? formatDateYmd(Math.min(...allTimestamps)) : generatedAtIso.slice(0, 10);
   const end = allTimestamps.length > 0 ? formatDateYmd(Math.max(...allTimestamps)) : generatedAtIso.slice(0, 10);
 
-  const binaryGroups = (['1m', '2m', '3m', '5m', 'auto'] as const).map((mode) => {
+  const binaryGroups = (['1m', '2m', '3m', '4m', '5m', 'auto'] as const).map((mode) => {
     const count = allBinarySignals.filter(
       (s) => s.mode === mode && s.outcomesByHorizon[s.chosenExpiry] !== null
     ).length;
