@@ -11,7 +11,7 @@
       "headers": [
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://ws.derivws.com wss://api.derivws.com; img-src 'self' data: blob: https:; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; frame-ancestors 'none';"
+          "value": "default-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co wss://ws.derivws.com wss://api.derivws.com; img-src 'self' data: blob: https:; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-ancestors 'none';"
         },
         {
           "key": "X-Content-Type-Options",
@@ -56,6 +56,7 @@
     { "path": "/api/history/refresh?symbol=frxXAGUSD&tf=ALL", "schedule": "48 2 * * *" },
     { "path": "/api/history/refresh?symbol=cryBTCUSD&tf=ALL", "schedule": "51 2 * * *" },
     { "path": "/api/history/refresh?symbol=cryETHUSD&tf=ALL", "schedule": "54 2 * * *" },
-    { "path": "/api/history/refresh?symbol=cryLTCUSD&tf=ALL", "schedule": "57 2 * * *" }
+    { "path": "/api/history/refresh?symbol=cryLTCUSD&tf=ALL", "schedule": "57 2 * * *" },
+    { "path": "/api/signals/settle", "schedule": "*/15 * * * *" }
   ]
 }

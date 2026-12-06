@@ -221,14 +221,14 @@ export function JournalTab({
           <button
             type="button"
             onClick={() => onOpenAuth('login')}
-            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition cursor-pointer"
           >
             Sign In to Open Journal
           </button>
           <button
             type="button"
             onClick={() => onOpenAuth('register')}
-            className="px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs transition cursor-pointer"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer"
           >
             Create Free Account
           </button>
@@ -261,7 +261,7 @@ export function JournalTab({
                 onClick={handleExportCsv}
                 disabled={entries.length === 0}
                 data-testid="journal-export-csv-btn"
-                className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 font-bold text-[11px] transition cursor-pointer disabled:opacity-40"
+                className="min-h-[44px] px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition cursor-pointer disabled:opacity-40"
               >
                 Export CSV
               </button>
@@ -270,7 +270,7 @@ export function JournalTab({
                 type="button"
                 onClick={() => onOpenPricing?.()}
                 data-testid="journal-export-vip-locked"
-                className="px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold text-[11px] hover:bg-slate-800 transition cursor-pointer"
+                className="min-h-[44px] px-3 py-2 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold text-xs hover:bg-slate-800 transition cursor-pointer"
               >
                 CSV Export (VIP)
               </button>
@@ -324,41 +324,81 @@ export function JournalTab({
         </div>
 
         {stats.byAsset.length > 0 && (
-          <div className="overflow-x-auto pt-1">
-            <table className="w-full text-left border-collapse text-xs tabular-nums">
-              <thead>
-                <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
-                  <th className="py-1.5 pr-3">Asset</th>
-                  <th className="py-1.5 px-2 text-right">Trades</th>
-                  <th className="py-1.5 px-2 text-right">Win Rate</th>
-                  <th className="py-1.5 px-2 text-right">Avg R</th>
-                  <th className="py-1.5 pl-2 text-right">Total ($)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/70">
-                {stats.byAsset.map((row) => (
-                  <tr key={row.asset}>
-                    <td className="py-1.5 pr-3 font-bold text-slate-200">{row.asset}</td>
-                    <td className="py-1.5 px-2 text-right text-slate-300">{row.count}</td>
-                    <td className="py-1.5 px-2 text-right text-slate-300">
-                      {row.winRatePct !== null ? `${row.winRatePct.toFixed(1)}%` : 'N/A'}
-                    </td>
-                    <td className="py-1.5 px-2 text-right text-slate-300">
-                      {row.avgR !== null ? `${row.avgR >= 0 ? '+' : ''}${row.avgR.toFixed(2)}R` : '—'}
-                    </td>
-                    <td
-                      className={`py-1.5 pl-2 text-right font-bold ${
+          <>
+            {/* Mobile Cards (< 768px) */}
+            <div className="md:hidden space-y-2 pt-1" data-testid="journal-by-asset-mobile-cards">
+              {stats.byAsset.map((row) => (
+                <div
+                  key={row.asset}
+                  className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1.5 text-sm tabular-nums"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-white">{row.asset}</span>
+                    <span
+                      className={`font-bold ${
                         row.totalResultMoney >= 0 ? 'text-emerald-300' : 'text-rose-300'
                       }`}
                     >
                       {row.totalResultMoney >= 0 ? '+' : '-'}$
                       {Math.abs(row.totalResultMoney).toFixed(2)}
-                    </td>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-300">
+                    <span>Trades: <strong className="text-white">{row.count}</strong></span>
+                    <span>
+                      Win Rate:{' '}
+                      <strong className="text-white">
+                        {row.winRatePct !== null ? `${row.winRatePct.toFixed(1)}%` : 'N/A'}
+                      </strong>
+                    </span>
+                    <span>
+                      Avg R:{' '}
+                      <strong className="text-white">
+                        {row.avgR !== null ? `${row.avgR >= 0 ? '+' : ''}${row.avgR.toFixed(2)}R` : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table (>= 768px) */}
+            <div className="hidden md:block overflow-x-auto pt-1">
+              <table className="w-full text-left border-collapse text-sm tabular-nums">
+                <thead>
+                  <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
+                    <th className="py-1.5 pr-3">Asset</th>
+                    <th className="py-1.5 px-2 text-right">Trades</th>
+                    <th className="py-1.5 px-2 text-right">Win Rate</th>
+                    <th className="py-1.5 px-2 text-right">Avg R</th>
+                    <th className="py-1.5 pl-2 text-right">Total ($)</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-slate-800/70">
+                  {stats.byAsset.map((row) => (
+                    <tr key={row.asset}>
+                      <td className="py-1.5 pr-3 font-bold text-slate-200">{row.asset}</td>
+                      <td className="py-1.5 px-2 text-right text-slate-300">{row.count}</td>
+                      <td className="py-1.5 px-2 text-right text-slate-300">
+                        {row.winRatePct !== null ? `${row.winRatePct.toFixed(1)}%` : 'N/A'}
+                      </td>
+                      <td className="py-1.5 px-2 text-right text-slate-300">
+                        {row.avgR !== null ? `${row.avgR >= 0 ? '+' : ''}${row.avgR.toFixed(2)}R` : '—'}
+                      </td>
+                      <td
+                        className={`py-1.5 pl-2 text-right font-bold ${
+                          row.totalResultMoney >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {row.totalResultMoney >= 0 ? '+' : '-'}$
+                        {Math.abs(row.totalResultMoney).toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
 
@@ -380,7 +420,7 @@ export function JournalTab({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3">
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
             <label className="space-y-1 block">
               <span className="text-[10px] text-slate-400 uppercase block">Asset</span>
               <input
@@ -522,7 +562,7 @@ export function JournalTab({
           <button
             type="submit"
             disabled={submitting}
-            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition cursor-pointer disabled:opacity-50"
           >
             {submitting
               ? 'Saving...'
@@ -575,14 +615,14 @@ export function JournalTab({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2 text-[11px]">
+                <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="text-slate-500 tabular-nums">
                     {row.created_at.slice(0, 10)}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleStartEdit(row)}
-                    className="text-slate-300 hover:text-white underline cursor-pointer"
+                    className="min-h-[44px] sm:min-h-[32px] px-2 text-slate-300 hover:text-white underline cursor-pointer"
                   >
                     Edit
                   </button>
@@ -591,14 +631,14 @@ export function JournalTab({
                       <button
                         type="button"
                         onClick={() => handleDelete(row.id)}
-                        className="text-rose-300 hover:text-rose-200 font-bold underline cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[32px] px-2 text-rose-300 hover:text-rose-200 font-bold underline cursor-pointer"
                       >
                         Confirm
                       </button>
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(null)}
-                        className="text-slate-400 hover:text-white underline cursor-pointer"
+                        className="min-h-[44px] sm:min-h-[32px] px-2 text-slate-400 hover:text-white underline cursor-pointer"
                       >
                         Cancel
                       </button>
@@ -607,7 +647,7 @@ export function JournalTab({
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(row.id)}
-                      className="text-rose-400 hover:text-rose-300 underline cursor-pointer"
+                      className="min-h-[44px] sm:min-h-[32px] px-2 text-rose-400 hover:text-rose-300 underline cursor-pointer"
                     >
                       Delete
                     </button>
@@ -615,7 +655,7 @@ export function JournalTab({
                 </div>
               </div>
 
-              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-400 tabular-nums">
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-400 tabular-nums">
                 <span>Size: {row.stake_or_lots}</span>
                 <span>Entry: {row.entry}</span>
                 <span>Exit: {row.exit}</span>
@@ -623,7 +663,7 @@ export function JournalTab({
               </div>
 
               {row.notes && (
-                <p className="font-sans text-xs text-slate-300 leading-relaxed">{row.notes}</p>
+                <p className="font-sans text-sm text-slate-300 leading-relaxed">{row.notes}</p>
               )}
             </div>
           ))}

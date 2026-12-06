@@ -66,9 +66,91 @@ const ConditionsConfigSchema = z
     }
   });
 
+const DEFAULT_CREDIT_COSTS = {
+  binary: 1,
+  mt5: 2,
+};
+
+const CreditCostsSchema = z
+  .object({
+    binary: z.number().int().min(1).max(20).default(1),
+    mt5: z.number().int().min(1).max(20).default(2),
+  })
+  .strict();
+
+const DirectWalletSchema = z
+  .object({
+    id: z.number().int().min(1).max(9999),
+    coinName: z.string().trim().min(1).max(60),
+    symbol: z.string().trim().min(1).max(16),
+    network: z.string().trim().min(1).max(80),
+    address: z.string().trim().min(6).max(200),
+    active: z.boolean().default(true),
+  })
+  .strict();
+
+const DEFAULT_SCANNER_LIMITS = {
+  freeCooldownSeconds: 60,
+  freeAllowedAssets: ['frxEURUSD', 'frxGBPUSD', 'R_100', 'cryBTCUSD'],
+  vipDailyFairUseCap: 200,
+  welcomeCredits: 10,
+  enabledCoins: ['usdttrc20', 'usdtbsc', 'btc', 'eth', 'ton', 'sol', 'ltc'],
+  directWallets: [
+    {
+      id: 1,
+      coinName: 'USDT (TRC20)',
+      symbol: 'USDT',
+      network: 'TRON / TRC-20',
+      address: 'TYDzsxdUKGptqTxb3g58FjBvh3y8kK5n2o',
+      active: true,
+    },
+    {
+      id: 2,
+      coinName: 'Bitcoin',
+      symbol: 'BTC',
+      network: 'Bitcoin Native SegWit',
+      address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh',
+      active: true,
+    },
+    {
+      id: 3,
+      coinName: 'Ethereum',
+      symbol: 'ETH',
+      network: 'Ethereum (ERC-20)',
+      address: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      active: true,
+    },
+  ],
+};
+
+const ScannerLimitsSchema = z
+  .object({
+    freeCooldownSeconds: z.number().int().min(0).max(3600).default(60),
+    freeAllowedAssets: z.array(z.string().trim().min(1).max(32)).min(1).max(50),
+    vipDailyFairUseCap: z.number().int().min(5).max(5000).default(200),
+    welcomeCredits: z.number().int().min(0).max(200).default(10),
+    enabledCoins: z.array(z.string().trim().min(2).max(24)).min(1).max(30),
+    directWallets: z.array(DirectWalletSchema).min(1).max(20).optional(),
+  })
+  .strict();
+
+const DEFAULT_MAINTENANCE_BANNER = {
+  enabled: false,
+  message: '',
+  severity: 'warning' as const,
+};
+
+const MaintenanceBannerSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    message: z.string().trim().max(280).default(''),
+    severity: z.enum(['info', 'warning']).default('warning'),
+  })
+  .strict();
+
 export default async function handler(req: any, res: any) {
-  // GET: Public returns only safe keys ('site_branding', 'external_broker', 'min_actionable_strength', 'conditions_config').
-  // If caller is verified admin, can return all settings.
+  // GET: Public returns only safe keys ('site_branding', 'external_broker', 'min_actionable_strength', 'conditions_config', 'credit_costs', 'scanner_limits').
+  // If caller is verified admin, can return all settings (never returning nowpayments_config secrets).
   if (req.method === 'GET') {
     const auth = await authenticateRequest(req);
     const isAdmin = auth?.isAdmin || false;
@@ -81,6 +163,9 @@ export default async function handler(req: any, res: any) {
         'external_broker',
         'min_actionable_strength',
         'conditions_config',
+        'credit_costs',
+        'scanner_limits',
+        'maintenance_banner',
       ]);
     }
 
@@ -91,6 +176,7 @@ export default async function handler(req: any, res: any) {
 
     const settingsMap: Record<string, any> = {};
     for (const row of rows || []) {
+      if (row.key === 'nowpayments_config') continue;
       settingsMap[row.key] = row.value;
     }
     if (
@@ -105,6 +191,24 @@ export default async function handler(req: any, res: any) {
     settingsMap.conditions_config = parsedConditions.success
       ? parsedConditions.data
       : { ...DEFAULT_CONDITIONS_CONFIG };
+
+    const parsedCosts = CreditCostsSchema.safeParse(settingsMap.credit_costs);
+    settingsMap.credit_costs = parsedCosts.success
+      ? parsedCosts.data
+      : { ...DEFAULT_CREDIT_COSTS };
+
+    const parsedLimits = ScannerLimitsSchema.safeParse(settingsMap.scanner_limits);
+    settingsMap.scanner_limits = parsedLimits.success
+      ? {
+          ...parsedLimits.data,
+          directWallets: parsedLimits.data.directWallets || DEFAULT_SCANNER_LIMITS.directWallets,
+        }
+      : { ...DEFAULT_SCANNER_LIMITS };
+
+    const parsedMaintenance = MaintenanceBannerSchema.safeParse(settingsMap.maintenance_banner);
+    settingsMap.maintenance_banner = parsedMaintenance.success
+      ? parsedMaintenance.data
+      : { ...DEFAULT_MAINTENANCE_BANNER };
 
     return res.json({
       ok: true,
@@ -123,6 +227,13 @@ export default async function handler(req: any, res: any) {
     }
 
     const cleanKey = key.trim();
+    if (cleanKey === 'nowpayments_config') {
+      return res.status(400).json({
+        ok: false,
+        error: 'Gateway secrets must be set via Vercel environment variables (NOWPAYMENTS_API_KEY, NOWPAYMENTS_IPN_SECRET), not app_settings.',
+      });
+    }
+
     let storedValue = value;
 
     if (cleanKey === 'min_actionable_strength') {
@@ -138,6 +249,36 @@ export default async function handler(req: any, res: any) {
         return res.status(400).json({
           ok: false,
           error: check.error.issues[0]?.message || 'Invalid conditions_config payload.',
+        });
+      }
+      storedValue = check.data;
+    } else if (cleanKey === 'credit_costs') {
+      const check = CreditCostsSchema.safeParse(value);
+      if (!check.success) {
+        return res.status(400).json({
+          ok: false,
+          error: check.error.issues[0]?.message || 'Invalid credit_costs payload.',
+        });
+      }
+      storedValue = check.data;
+    } else if (cleanKey === 'scanner_limits') {
+      const check = ScannerLimitsSchema.safeParse(value);
+      if (!check.success) {
+        return res.status(400).json({
+          ok: false,
+          error: check.error.issues[0]?.message || 'Invalid scanner_limits payload.',
+        });
+      }
+      storedValue = {
+        ...check.data,
+        directWallets: check.data.directWallets || DEFAULT_SCANNER_LIMITS.directWallets,
+      };
+    } else if (cleanKey === 'maintenance_banner') {
+      const check = MaintenanceBannerSchema.safeParse(value);
+      if (!check.success) {
+        return res.status(400).json({
+          ok: false,
+          error: check.error.issues[0]?.message || 'Invalid maintenance_banner payload.',
         });
       }
       storedValue = check.data;

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type {
   SiteSettings,
-  NowPaymentsConfig,
+  PaymentGatewayStatus,
   UserProfile,
   AdminUserItem,
   VipCodeItem,
@@ -12,6 +12,7 @@ import type {
   DirectWalletOrder,
   BrokerPlatformItem,
   SignalStrength,
+  MaintenanceBannerConfig,
 } from '../types.ts';
 import {
   DEFAULT_SITE_SETTINGS,
@@ -20,9 +21,7 @@ import {
   getSiteSettings,
   saveSiteSettings,
   fetchRemoteSiteSettings,
-  getNowPaymentsConfig,
-  saveNowPaymentsConfig,
-  fetchRemoteNowPaymentsConfig,
+  fetchPaymentConfigStatus,
   testNowPaymentsConnection,
   getPricingPackages,
   fetchPricingPackages,
@@ -62,6 +61,25 @@ import {
   CONDITIONS_CONFIG_BOUNDS,
   type ConditionsConfig,
 } from '../utils/conditions.ts';
+import {
+  DEFAULT_CREDIT_COSTS,
+  DEFAULT_SCANNER_LIMITS,
+  type CreditCostsConfig,
+  type ScannerLimitsConfig,
+} from '../utils/billingLogic.ts';
+import {
+  fetchRemoteCreditCostsAndLimits,
+  saveCreditCostsConfig,
+  saveScannerLimitsConfig,
+  fetchAdminMoneyOrders,
+  resolveGatewayOrderAdmin,
+  fetchAdminAuditLogs,
+  DEFAULT_MAINTENANCE_BANNER,
+  getMaintenanceBanner,
+  fetchRemoteMaintenanceBanner,
+  saveMaintenanceBanner,
+} from '../utils/siteConfigManager.ts';
+import { AdminMoneyTab } from './AdminMoneyTab.tsx';
 
 export interface AdminCenterProps {
   user?: UserProfile | null;
@@ -86,7 +104,7 @@ export function AdminCenter({
   onlineUsers = 1,
 }: AdminCenterProps) {
   const [activeTab, setActiveTab] = useState<
-    'users' | 'vip_codes' | 'pending_orders' | 'pricing' | 'branding' | 'nowpayments' | 'broker' | 'blog' | 'abuse'
+    'users' | 'vip_codes' | 'money' | 'pricing' | 'branding' | 'nowpayments' | 'broker' | 'blog' | 'abuse'
   >('users');
 
 
@@ -143,20 +161,19 @@ export function AdminCenter({
     isOpen: boolean;
     user: AdminUserItem | null;
     credits: number;
+    reason: string;
   }>({
     isOpen: false,
     user: null,
     credits: 0,
+    reason: '',
   });
 
   const loadUsers = async () => {
     setUsersLoading(true);
     try {
       const data = await fetchAdminUsers();
-      if (Array.isArray(data) && data.length > 0) {
-        setUsersList(data);
-        setUsersList([]);
-      }
+      setUsersList(Array.isArray(data) ? data : []);
     } catch (e) {
       console.warn('Failed to load users', e);
     } finally {
@@ -236,16 +253,22 @@ export function AdminCenter({
 
   const handleSaveAdjustCredits = async () => {
     if (!adjustCreditsModal.user) return;
+    const cleanReason = String(adjustCreditsModal.reason || '').trim();
+    if (cleanReason.length < 3) {
+      showToast('Please enter a reason (at least 3 characters) for the audit log.', 'error');
+      return;
+    }
     const target = adjustCreditsModal.user;
     const newCreds = Math.max(0, Number(adjustCreditsModal.credits));
     setActionLoadingId(target.id);
     setAdjustCreditsModal((prev) => ({ ...prev, isOpen: false }));
 
     try {
-      const res = await adjustUserCredits(target.id, newCreds);
+      const res = await adjustUserCredits(target.id, newCreds, cleanReason);
       if (res.success) {
         showToast(`Updated balance for ${target.username} to ${newCreds} CR`, 'success');
         await loadUsers();
+        await loadAuditLogs();
         if (user && String(user.id) === String(target.id)) {
           onUserUpdated?.({
             ...user,
@@ -426,18 +449,101 @@ export function AdminCenter({
   // TAB: DIRECT WALLET ORDERS & PENDING APPROVALS STATE & LOGIC
   // =========================================================================
   const [directOrders, setDirectOrders] = useState<DirectWalletOrder[]>([]);
+  const [moneyDirectRaw, setMoneyDirectRaw] = useState<any[]>([]);
+  const [moneyGatewayRaw, setMoneyGatewayRaw] = useState<any[]>([]);
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [orderActionLoading, setOrderActionLoading] = useState<string | null>(null);
+  const [creditCosts, setCreditCosts] = useState<CreditCostsConfig>(DEFAULT_CREDIT_COSTS);
+  const [scannerLimits, setScannerLimits] = useState<ScannerLimitsConfig>(DEFAULT_SCANNER_LIMITS);
+  const [rulesSaving, setRulesSaving] = useState(false);
+  const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditActionFilter, setAuditActionFilter] = useState('');
 
   const loadDirectOrders = async () => {
     setOrdersLoading(true);
     try {
-      const orders = await fetchDirectWalletOrders();
+      const [orders, moneyRes] = await Promise.all([
+        fetchDirectWalletOrders(),
+        fetchAdminMoneyOrders(),
+      ]);
       setDirectOrders(orders);
+      if (moneyRes.ok) {
+        setMoneyDirectRaw(moneyRes.directOrders);
+        setMoneyGatewayRaw(moneyRes.gatewayOrders);
+      }
     } catch (e) {
       console.warn('Failed to load direct wallet orders', e);
     } finally {
       setOrdersLoading(false);
+    }
+  };
+
+  const loadAuditLogs = async (filterVal = auditActionFilter) => {
+    setAuditLoading(true);
+    try {
+      const res = await fetchAdminAuditLogs(filterVal, 80);
+      if (res.ok) {
+        setAuditLogs(res.logs);
+      }
+    } catch (e) {
+      console.warn('Failed to load audit logs', e);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
+
+  const handleGatewayOrderAction = (
+    paymentId: string,
+    action: 'approve_gateway' | 'mark_gateway_failed'
+  ) => {
+    openConfirm(
+      action === 'approve_gateway' ? 'Fulfill Gateway Order' : 'Mark Gateway Order Failed',
+      action === 'approve_gateway'
+        ? `Manually fulfill gateway payment "${paymentId}" and grant its package to the user?`
+        : `Mark gateway payment "${paymentId}" as failed? No credits or VIP will be granted.`,
+      async () => {
+        setOrderActionLoading(paymentId);
+        try {
+          const res = await resolveGatewayOrderAdmin(paymentId, action);
+          if (res.success) {
+            showToast(res.message, 'success');
+            await loadDirectOrders();
+            await loadUsers();
+            await loadAuditLogs();
+          } else {
+            showToast(res.message, 'error');
+          }
+        } catch {
+          showToast('Failed to update gateway order.', 'error');
+        } finally {
+          setOrderActionLoading(null);
+        }
+      },
+      action === 'approve_gateway' ? 'emerald' : 'rose',
+      action === 'approve_gateway' ? 'Fulfill Order' : 'Mark Failed'
+    );
+  };
+
+  const handleSaveCreditCosts = async () => {
+    setRulesSaving(true);
+    try {
+      const res = await saveCreditCostsConfig(creditCosts);
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (res.success) await loadAuditLogs();
+    } finally {
+      setRulesSaving(false);
+    }
+  };
+
+  const handleSaveScannerRules = async () => {
+    setRulesSaving(true);
+    try {
+      const res = await saveScannerLimitsConfig(scannerLimits);
+      showToast(res.message, res.success ? 'success' : 'error');
+      if (res.success) await loadAuditLogs();
+    } finally {
+      setRulesSaving(false);
     }
   };
 
@@ -598,13 +704,18 @@ export function AdminCenter({
 
   const handleCreateNewPackage = (e: React.FormEvent, newPkg: Partial<PricingPackage>) => {
     e.preventDefault();
+    const pkgType = newPkg.type || 'CREDITS';
     const pkgToAdd: PricingPackage = {
       id: `pkg_${Date.now()}`,
       name: newPkg.name || 'New Package',
-      type: newPkg.type || 'CREDITS',
+      type: pkgType,
       credits_amount: Number(newPkg.credits_amount) || 20,
       bonus_credits: Number(newPkg.bonus_credits) || 0,
       price_usd: Number(newPkg.price_usd) || 15,
+      duration_days:
+        pkgType === 'VIP_30_DAY' || pkgType === 'BUNDLE'
+          ? Math.max(1, Number(newPkg.duration_days) || 30)
+          : null,
       badge_label: newPkg.badge_label || '',
       description: newPkg.description || '',
       is_active: true,
@@ -736,6 +847,45 @@ export function AdminCenter({
     }
   };
 
+  // Maintenance Banner (app_settings key: maintenance_banner)
+  const [maintenanceBanner, setMaintenanceBanner] = useState<MaintenanceBannerConfig>(() =>
+    getMaintenanceBanner()
+  );
+  const [maintenanceSaving, setMaintenanceSaving] = useState(false);
+  const [maintenanceStatus, setMaintenanceStatus] = useState<{
+    type: 'saved' | 'error';
+    text: string;
+  } | null>(null);
+
+  const handleSaveMaintenanceBanner = async () => {
+    setMaintenanceSaving(true);
+    setMaintenanceStatus(null);
+    try {
+      const res = await saveMaintenanceBanner(maintenanceBanner);
+      if (!res.ok) {
+        const msg = res.error || 'Failed to save maintenance banner.';
+        showToast(msg, 'error');
+        setMaintenanceStatus({ type: 'error', text: msg });
+        return;
+      }
+      if (res.value) setMaintenanceBanner(res.value);
+      showToast(
+        maintenanceBanner.enabled
+          ? 'Maintenance banner enabled sitewide.'
+          : 'Maintenance banner hidden.',
+        'success'
+      );
+      setMaintenanceStatus({
+        type: 'saved',
+        text: maintenanceBanner.enabled
+          ? `Visible (${maintenanceBanner.severity}): "${maintenanceBanner.message || 'Scheduled maintenance notice'}"`
+          : 'Saved: Maintenance banner is currently disabled.',
+      });
+    } finally {
+      setMaintenanceSaving(false);
+    }
+  };
+
   const handleResetConditionsConfig = async () => {
     setConditionsSaving(true);
     setConditionsStatus(null);
@@ -796,30 +946,27 @@ export function AdminCenter({
   };
 
   // =========================================================================
-  // TAB 5: NOWPAYMENTS GATEWAY STATE & LOGIC
+  // TAB 5: NOWPAYMENTS GATEWAY (READ-ONLY SERVER ENV STATUS)
   // =========================================================================
-  const [nowConfig, setNowConfig] = useState<NowPaymentsConfig>(getNowPaymentsConfig());
-  const [nowSaving, setNowSaving] = useState(false);
-  const [nowSaved, setNowSaved] = useState(false);
+  const [gatewayStatus, setGatewayStatus] = useState<PaymentGatewayStatus | null>(null);
+  const [gatewayStatusLoading, setGatewayStatusLoading] = useState(false);
+  const [gatewayStatusError, setGatewayStatusError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const [copiedIpn, setCopiedIpn] = useState(false);
 
-  const handleSaveNowPayments = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setNowSaving(true);
-    setNowSaved(false);
+  const loadGatewayStatus = async () => {
+    setGatewayStatusLoading(true);
+    setGatewayStatusError(null);
     try {
-      const ok = await saveNowPaymentsConfig(nowConfig);
-      if (ok) {
-        setNowSaved(true);
-        showToast('NOWPayments gateway configuration saved successfully!', 'success');
-        setTimeout(() => setNowSaved(false), 3000);
+      const res = await fetchPaymentConfigStatus(false);
+      if (res.ok && res.status) {
+        setGatewayStatus(res.status);
       } else {
-        showToast('Failed to save NOWPayments config.', 'error');
+        setGatewayStatusError(res.error || 'Could not load gateway status.');
       }
     } finally {
-      setNowSaving(false);
+      setGatewayStatusLoading(false);
     }
   };
 
@@ -827,9 +974,10 @@ export function AdminCenter({
     setTestingConnection(true);
     setTestResult(null);
     try {
-      const res = await testNowPaymentsConnection(nowConfig.apiKey, nowConfig.isSandbox);
+      const res = await testNowPaymentsConnection();
       setTestResult(res);
       showToast(res.message, res.success ? 'success' : 'error');
+      await loadGatewayStatus();
     } finally {
       setTestingConnection(false);
     }
@@ -837,7 +985,7 @@ export function AdminCenter({
 
   const handleCopyIpn = () => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
-    const ipnUrl = `${origin}/api/nowpayments/ipn`;
+    const ipnUrl = `${origin}/api/payments/ipn`;
     navigator.clipboard.writeText(ipnUrl);
     setCopiedIpn(true);
     showToast('IPN Webhook URL copied to clipboard!', 'info');
@@ -963,14 +1111,20 @@ export function AdminCenter({
   // Initial Data Bootstrap
   useEffect(() => {
     fetchRemoteSiteSettings().then((s) => setSiteSettings(s));
+    fetchRemoteMaintenanceBanner().then((m) => setMaintenanceBanner(m));
     fetchRemoteMinActionableStrength().then((lvl) => setMinActionableStrength(lvl));
     fetchRemoteConditionsConfig().then((cfg) => setConditionsConfig(cfg));
-    fetchRemoteNowPaymentsConfig().then((c) => setNowConfig(c));
+    fetchRemoteCreditCostsAndLimits().then((rules) => {
+      setCreditCosts(rules.creditCosts);
+      setScannerLimits(rules.scannerLimits);
+    });
+    loadGatewayStatus();
     loadUsers();
     loadVipCodes();
     loadPricingPackages();
     loadBlogPosts();
     loadDirectOrders();
+    loadAuditLogs();
     loadBrokerPlatforms();
   }, []);
 
@@ -1032,13 +1186,18 @@ export function AdminCenter({
 
       {/* Confirmation Modal */}
       {confirmDialog.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-confirm-title"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-center gap-2.5 text-white font-bold font-mono text-sm">
-              <span className="text-lg">
+              <span className="text-lg" aria-hidden="true">
                 {confirmDialog.variant === 'rose' ? '⚠️' : confirmDialog.variant === 'emerald' ? '✓' : '★'}
               </span>
-              <span>{confirmDialog.title}</span>
+              <span id="admin-confirm-title">{confirmDialog.title}</span>
             </div>
             <p className="text-xs text-slate-300 font-sans leading-relaxed">{confirmDialog.message}</p>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
@@ -1069,12 +1228,20 @@ export function AdminCenter({
 
       {/* Adjust Credits Dialog */}
       {adjustCreditsModal.isOpen && adjustCreditsModal.user && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-adjust-credits-title"
+        >
           <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-              <div className="font-bold font-mono text-sm text-white">Adjust User Credits</div>
+              <div id="admin-adjust-credits-title" className="font-bold font-mono text-sm text-white">
+                Adjust User Credits
+              </div>
               <button
                 type="button"
+                aria-label="Close adjust credits modal"
                 onClick={() => setAdjustCreditsModal((prev) => ({ ...prev, isOpen: false }))}
                 className="text-slate-400 hover:text-white"
               >
@@ -1100,7 +1267,23 @@ export function AdminCenter({
                 onChange={(e) =>
                   setAdjustCreditsModal((prev) => ({ ...prev, credits: Number(e.target.value) }))
                 }
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-sm text-emerald-400 font-mono font-bold focus:border-emerald-500 focus:outline-none"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-emerald-400 font-mono font-bold focus:border-emerald-500 focus:outline-none text-sm"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                Reason (required for audit log)
+              </label>
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={adjustCreditsModal.reason}
+                onChange={(e) =>
+                  setAdjustCreditsModal((prev) => ({ ...prev, reason: e.target.value }))
+                }
+                placeholder="e.g. Support bonus for invoice delay"
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-white font-sans text-xs focus:border-emerald-500 focus:outline-none"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -1113,8 +1296,9 @@ export function AdminCenter({
               </button>
               <button
                 type="button"
+                disabled={String(adjustCreditsModal.reason || '').trim().length < 3}
                 onClick={handleSaveAdjustCredits}
-                className="py-1.5 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs rounded-xl transition"
+                className="py-1.5 px-4 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 font-bold text-xs rounded-xl transition cursor-pointer"
               >
                 Update Balance
               </button>
@@ -1161,10 +1345,20 @@ export function AdminCenter({
       </div>
 
       {/* Navigation Tabs Bar */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-800 font-mono text-xs">
+      <div
+        role="tablist"
+        aria-label="Admin sections"
+        className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-slate-800 font-mono text-xs"
+      >
         {[
           { id: 'users', label: '👥 Registered Users', count: usersList.length },
-          { id: 'pending_orders', label: '⏳ Pending Approvals', count: directOrders.filter((o) => o.status === 'pending_admin').length },
+          {
+            id: 'money',
+            label: '💰 Money & Approvals',
+            count:
+              directOrders.filter((o) => o.status === 'pending_admin').length +
+              moneyGatewayRaw.filter((g) => String(g.status || '').toLowerCase() === 'partially_paid').length,
+          },
           { id: 'vip_codes', label: '🎟️ VIP Codes Engine', count: vipCodesList.length },
           { id: 'pricing', label: '💎 Pricing Packages', count: packagesList.length },
           { id: 'nowpayments', label: '⚡ NOWPayments Gateway' },
@@ -1176,11 +1370,13 @@ export function AdminCenter({
           <button
             key={t.id}
             type="button"
+            role="tab"
+            aria-selected={activeTab === t.id}
             onClick={() => setActiveTab(t.id as any)}
-            className={`py-2 px-3 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 ${
+            className={`min-h-[44px] py-2 px-3 rounded-xl transition whitespace-nowrap flex items-center gap-1.5 ${
               activeTab === t.id
                 ? 'bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-500/20'
-                : 'text-slate-400 hover:text-white hover:bg-slate-900 font-bold'
+                : 'text-slate-300 hover:text-white hover:bg-slate-900 font-bold'
             }`}
           >
             <span>{t.label}</span>
@@ -1316,6 +1512,7 @@ export function AdminCenter({
                                 isOpen: true,
                                 user: u,
                                 credits: u.credits,
+                                reason: '',
                               })
                             }
                             className="hover:underline flex items-center gap-1"
@@ -1423,141 +1620,32 @@ export function AdminCenter({
       )}
 
       {/* ========================================================================= */}
-      {/* TAB: DIRECT WALLET ORDERS & PENDING APPROVALS                             */}
+      {/* TAB: MONEY, APPROVALS, REVENUE, RULES & AUDIT LOGS                        */}
       {/* ========================================================================= */}
-      {activeTab === 'pending_orders' && (
-        <div className="space-y-4 font-mono">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h3 className="text-sm font-black text-white uppercase tracking-wide flex items-center gap-2">
-                <span>⏳ Direct Wallet Deposit Approvals</span>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  {directOrders.filter((o) => o.status === 'pending_admin').length} Pending
-                </span>
-              </h3>
-              <p className="text-xs text-slate-400 font-sans">
-                Review proofs for manual USDT / BTC / ETH blockchain transfers. Per strict product rules, passes and credits are ONLY granted once you click Approve.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={loadDirectOrders}
-              disabled={ordersLoading}
-              className="py-1.5 px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs transition self-start sm:self-auto"
-            >
-              🔄 Refresh Orders
-            </button>
-          </div>
-
-          <div className="overflow-x-auto border border-slate-800 rounded-2xl bg-slate-900/60 shadow-lg">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-800 text-slate-400 uppercase text-[10px] bg-slate-950/70">
-                  <th className="p-3">Order ID &amp; Time</th>
-                  <th className="p-3">Trader</th>
-                  <th className="p-3">Package Requested</th>
-                  <th className="p-3">Currency &amp; Network</th>
-                  <th className="p-3">TXID / Proof</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3 text-right">Verification Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/80">
-                {directOrders.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="p-8 text-center text-slate-500 font-sans text-xs">
-                      No direct wallet orders submitted yet.
-                    </td>
-                  </tr>
-                ) : (
-                  directOrders.map((ord) => (
-                    <tr key={ord.id} className="hover:bg-slate-800/40 transition">
-                      <td className="p-3">
-                        <div className="font-bold text-white text-[11px]">{ord.id}</div>
-                        <div className="text-[10px] text-slate-500">
-                          {new Date(ord.createdAt).toLocaleString()}
-                        </div>
-                      </td>
-                      <td className="p-3">
-                        <div className="font-bold text-emerald-400">{ord.username}</div>
-                        {ord.userEmail && (
-                          <div className="text-[10px] text-slate-500">{ord.userEmail}</div>
-                        )}
-                      </td>
-                      <td className="p-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                          ord.packageType === 'VIP_30'
-                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                            : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        }`}>
-                          {ord.packageName} (${ord.amountUsd})
-                        </span>
-                        <div className="text-[10px] text-slate-400 mt-0.5">
-                          {ord.packageType === 'VIP_30' ? '★ 30-Day VIP Pass' : `+${ord.creditsAmount} Credits`}
-                        </div>
-                      </td>
-                      <td className="p-3">
-                        <div className="text-white font-bold">{ord.coinSymbol}</div>
-                        <div className="text-[10px] text-slate-500">{ord.network}</div>
-                      </td>
-                      <td className="p-3 max-w-[200px]">
-                        <div className="truncate text-slate-300 font-mono text-[10px] bg-slate-950 p-1 rounded border border-slate-800" title={ord.txHash}>
-                          {ord.txHash}
-                        </div>
-                        <div className="text-[9px] text-slate-500 mt-0.5 truncate" title={ord.depositAddress}>
-                          Deposit: {ord.depositAddress}
-                        </div>
-                      </td>
-                      <td className="p-3">
-                        {ord.status === 'pending_admin' && (
-                          <span className="bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2 py-0.5 rounded text-[10px] font-bold animate-pulse">
-                            PENDING APPROVAL
-                          </span>
-                        )}
-                        {ord.status === 'approved' && (
-                          <span className="bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded text-[10px] font-bold">
-                            APPROVED &amp; GRANTED
-                          </span>
-                        )}
-                        {ord.status === 'rejected' && (
-                          <span className="bg-rose-500/20 text-rose-300 border border-rose-500/40 px-2 py-0.5 rounded text-[10px] font-bold">
-                            REJECTED
-                          </span>
-                        )}
-                      </td>
-                      <td className="p-3 text-right">
-                        {ord.status === 'pending_admin' ? (
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={orderActionLoading === ord.id}
-                              onClick={() => handleApproveOrder(ord)}
-                              className="py-1 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-[11px] transition shadow"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              disabled={orderActionLoading === ord.id}
-                              onClick={() => handleRejectOrder(ord)}
-                              className="py-1 px-2.5 bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold rounded-lg text-[11px] transition"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-[10px] text-slate-500">
-                            {ord.processedAt ? new Date(ord.processedAt).toLocaleDateString() : 'Processed'}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+      {activeTab === 'money' && (
+        <AdminMoneyTab
+          directOrders={directOrders}
+          moneyDirectRaw={moneyDirectRaw}
+          moneyGatewayRaw={moneyGatewayRaw}
+          ordersLoading={ordersLoading}
+          orderActionLoading={orderActionLoading}
+          onRefreshOrders={loadDirectOrders}
+          onApproveOrder={handleApproveOrder}
+          onRejectOrder={handleRejectOrder}
+          onGatewayOrderAction={handleGatewayOrderAction}
+          creditCosts={creditCosts}
+          setCreditCosts={setCreditCosts}
+          scannerLimits={scannerLimits}
+          setScannerLimits={setScannerLimits}
+          rulesSaving={rulesSaving}
+          onSaveCreditCosts={handleSaveCreditCosts}
+          onSaveScannerRules={handleSaveScannerRules}
+          auditLogs={auditLogs}
+          auditLoading={auditLoading}
+          auditActionFilter={auditActionFilter}
+          setAuditActionFilter={setAuditActionFilter}
+          onRefreshAuditLogs={loadAuditLogs}
+        />
       )}
 
       {/* ========================================================================= */}
@@ -1925,7 +2013,7 @@ export function AdminCenter({
                     </div>
                   </div>
 
-                  {editingPkg.type !== 'VIP_30_DAY' && (
+                  {editingPkg.type !== 'VIP_30_DAY' ? (
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
@@ -1951,6 +2039,25 @@ export function AdminCenter({
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-white focus:border-amber-500 focus:outline-none"
                         />
                       </div>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                        VIP Duration (Days)
+                      </label>
+                      <input
+                        type="number"
+                        min="1"
+                        max="365"
+                        value={editingPkg.duration_days ?? 30}
+                        onChange={(e) =>
+                          setEditingPkg({
+                            ...editingPkg,
+                            duration_days: Math.max(1, Number(e.target.value) || 30),
+                          })
+                        }
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-white focus:border-amber-500 focus:outline-none"
+                      />
                     </div>
                   )}
 
@@ -2023,6 +2130,7 @@ export function AdminCenter({
                       price_usd: Number(form.price_usd.value),
                       credits_amount: Number(form.credits_amount?.value || 0),
                       bonus_credits: Number(form.bonus_credits?.value || 0),
+                      duration_days: form.duration_days ? Number(form.duration_days.value) : 30,
                       badge_label: form.badge_label.value,
                       description: form.description.value,
                     });
@@ -2072,7 +2180,7 @@ export function AdminCenter({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-3 gap-2">
                     <div>
                       <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
                         Base Credits
@@ -2094,6 +2202,19 @@ export function AdminCenter({
                         type="number"
                         min="0"
                         defaultValue="10"
+                        className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-white focus:border-amber-500 focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+                        VIP Days
+                      </label>
+                      <input
+                        name="duration_days"
+                        type="number"
+                        min="1"
+                        max="365"
+                        defaultValue="30"
                         className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-white focus:border-amber-500 focus:outline-none"
                       />
                     </div>
@@ -2146,133 +2267,122 @@ export function AdminCenter({
       )}
 
       {/* ========================================================================= */}
-      {/* TAB 4: NOWPAYMENTS GATEWAY & AUTOMATED VERIFICATION                       */}
+      {/* TAB 4: NOWPAYMENTS GATEWAY (READ-ONLY SERVER ENVIRONMENT STATUS)          */}
       {/* ========================================================================= */}
       {activeTab === 'nowpayments' && (
-        <form onSubmit={handleSaveNowPayments} className="space-y-4">
-          <div className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-4 text-xs space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="font-black text-amber-400 flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse" />
-                <span>Payments Gateway Architecture (Stage 5)</span>
+        <div className="space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 text-xs space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="font-black text-white flex items-center gap-2">
+                <span
+                  className={`w-2.5 h-2.5 rounded-full ${
+                    gatewayStatus?.apiKeyConfigured && gatewayStatus?.ipnSecretConfigured
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+                <span>NOWPayments Gateway Status (Server Env Only)</span>
               </div>
-              <span className="text-[10px] px-2 py-0.5 rounded font-bold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                SETTING UP
-              </span>
+              <button
+                type="button"
+                onClick={loadGatewayStatus}
+                disabled={gatewayStatusLoading}
+                className="text-[11px] bg-slate-800 hover:bg-slate-700 text-slate-200 px-2.5 py-1 rounded-lg transition disabled:opacity-50"
+              >
+                {gatewayStatusLoading ? 'Refreshing...' : 'Refresh'}
+              </button>
             </div>
-            <p className="text-slate-300 text-[11px] leading-relaxed">
-              Payments are being set up. The payment gateway, webhook IPN verification, and automated cryptographic order settlement will be enabled in Stage 5. All configuration options below will be verified against the live environment.
+            <p className="text-slate-400 text-[11px] leading-relaxed">
+              For security, API keys and IPN webhook secrets are never stored in browser storage or the database and cannot be viewed or edited here. Configure them in Vercel Project Settings → Environment Variables.
             </p>
+            {gatewayStatusError && (
+              <div className="p-2.5 rounded-lg bg-rose-950/50 border border-rose-500/40 text-rose-300 text-[11px]">
+                {gatewayStatusError}
+              </div>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1 sm:col-span-2 bg-slate-950 border border-slate-800 p-3.5 rounded-xl flex items-center justify-between">
-              <div>
-                <div className="text-xs font-bold text-white">Enable NOWPayments Gateway in Checkout</div>
-                <div className="text-[10px] text-slate-400">
-                  Allows traders to buy credits and 30-Day VIP directly using crypto.
-                </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
+            <div className="bg-slate-950 border border-slate-800 p-3.5 rounded-xl space-y-1">
+              <div className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">
+                NOWPAYMENTS_API_KEY
               </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={nowConfig.enabled}
-                  onChange={(e) => setNowConfig({ ...nowConfig, enabled: e.target.checked })}
-                  className="sr-only peer"
-                />
-                <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
-              </label>
+              <div
+                className={`text-sm font-black ${
+                  gatewayStatus?.apiKeyConfigured ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                {gatewayStatus === null
+                  ? 'Checking...'
+                  : gatewayStatus.apiKeyConfigured
+                  ? 'Configured'
+                  : 'Missing'}
+              </div>
             </div>
 
-            <div className="space-y-1.5 sm:col-span-2">
-              <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
-                NOWPayments Production / Sandbox API Key
-              </label>
+            <div className="bg-slate-950 border border-slate-800 p-3.5 rounded-xl space-y-1">
+              <div className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">
+                NOWPAYMENTS_IPN_SECRET
+              </div>
+              <div
+                className={`text-sm font-black ${
+                  gatewayStatus?.ipnSecretConfigured ? 'text-emerald-400' : 'text-amber-400'
+                }`}
+              >
+                {gatewayStatus === null
+                  ? 'Checking...'
+                  : gatewayStatus.ipnSecretConfigured
+                  ? 'Configured'
+                  : 'Missing'}
+              </div>
+            </div>
+
+            <div className="bg-slate-950 border border-slate-800 p-3.5 rounded-xl space-y-1">
+              <div className="text-[10px] text-slate-400 uppercase tracking-wider font-bold">
+                Environment Mode
+              </div>
+              <div
+                className={`text-sm font-black ${
+                  gatewayStatus?.sandbox ? 'text-amber-400' : 'text-emerald-400'
+                }`}
+              >
+                {gatewayStatus === null
+                  ? 'Checking...'
+                  : gatewayStatus.sandbox
+                  ? 'Sandbox (Testing)'
+                  : 'Live Production'}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 bg-slate-950 border border-slate-800 p-3.5 rounded-xl font-mono">
+            <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
+              IPN Callback Webhook URL (Paste into NOWPayments Store Settings)
+            </label>
+            <div className="flex gap-2">
               <input
                 type="text"
-                value={nowConfig.apiKey}
-                onChange={(e) => setNowConfig({ ...nowConfig, apiKey: e.target.value })}
-                placeholder="e.g. 7X89-ABCDEF-GHIJKL-MNOPQR"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
+                readOnly
+                value={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/payments/ipn`}
+                className="w-full bg-slate-900 border border-slate-800 rounded-lg py-1.5 px-2.5 text-[11px] text-slate-300 font-mono"
               />
-              <span className="text-[10px] text-slate-500">
-                Obtain this from your account at{' '}
-                <a href="https://account.nowpayments.io/store-settings" target="_blank" rel="noreferrer" className="text-emerald-400 hover:underline">
-                  account.nowpayments.io &rarr; Store Settings
-                </a>
-              </span>
-            </div>
-
-            <div className="space-y-1.5 sm:col-span-2">
-              <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold">
-                NOWPayments IPN Secret Key (Webhook Verification)
-              </label>
-              <input
-                type="password"
-                value={nowConfig.ipnSecret}
-                onChange={(e) => setNowConfig({ ...nowConfig, ipnSecret: e.target.value })}
-                placeholder="HMAC SHA-512 verification secret"
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs text-white font-mono focus:border-emerald-500 focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5 bg-slate-950 border border-slate-800 p-3 rounded-xl">
-              <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
-                API Environment Mode
-              </label>
-              <div className="flex items-center gap-4 text-xs font-mono">
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="nowpayments_mode"
-                    checked={!nowConfig.isSandbox}
-                    onChange={() => setNowConfig({ ...nowConfig, isSandbox: false })}
-                    className="text-emerald-500 focus:ring-emerald-500"
-                  />
-                  <span className="text-white font-bold">Live Production</span>
-                </label>
-                <label className="flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="radio"
-                    name="nowpayments_mode"
-                    checked={nowConfig.isSandbox}
-                    onChange={() => setNowConfig({ ...nowConfig, isSandbox: true })}
-                    className="text-amber-500 focus:ring-amber-500"
-                  />
-                  <span className="text-amber-400">Sandbox Testing</span>
-                </label>
-              </div>
-            </div>
-
-            <div className="space-y-1.5 bg-slate-950 border border-slate-800 p-3 rounded-xl font-mono">
-              <label className="text-[10px] text-slate-400 uppercase tracking-wider block font-bold mb-1">
-                Instant IPN Webhook URL
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={`${typeof window !== 'undefined' ? window.location.origin : ''}/api/nowpayments/ipn`}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg py-1 px-2 text-[11px] text-slate-300 font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={handleCopyIpn}
-                  className="text-xs bg-slate-800 hover:bg-slate-700 text-white px-3 py-1 rounded-lg transition whitespace-nowrap"
-                >
-                  {copiedIpn ? 'Copied!' : 'Copy'}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={handleCopyIpn}
+                className="text-xs bg-slate-800 hover:bg-slate-700 text-white px-3 py-1.5 rounded-lg transition whitespace-nowrap"
+              >
+                {copiedIpn ? 'Copied!' : 'Copy'}
+              </button>
             </div>
           </div>
 
-          <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3.5 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-400">Ping NOWPayments API:</span>
+          <div className="bg-slate-950 border border-slate-800/80 rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-400">Verify Live Gateway Connectivity:</span>
               <button
                 type="button"
                 onClick={handleTestNowPayments}
-                disabled={testingConnection || !nowConfig.apiKey}
+                disabled={testingConnection || !gatewayStatus?.apiKeyConfigured}
                 className="py-1.5 px-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-emerald-400 border border-emerald-500/30 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
               >
                 {testingConnection ? 'Pinging API...' : '⚡ Test API Connection'}
@@ -2293,17 +2403,25 @@ export function AdminCenter({
             )}
           </div>
 
-          <div className="flex items-center justify-between pt-3 border-t border-slate-800">
-            <button
-              type="submit"
-              disabled={nowSaving}
-              className="py-2.5 px-6 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-xs uppercase rounded-xl transition shadow-lg shadow-emerald-500/20 disabled:opacity-50"
-            >
-              {nowSaving ? 'Saving Configuration...' : 'Save NOWPayments Gateway'}
-            </button>
-            {nowSaved && <span className="text-xs text-emerald-400 font-bold">✓ Gateway Settings Saved!</span>}
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-2 text-xs">
+            <div className="font-bold text-slate-200">Vercel Environment Setup Checklist</div>
+            <ol className="list-decimal pl-5 space-y-1 text-[11px] text-slate-400">
+              <li>
+                Open your NOWPayments dashboard (Store Settings) and generate your API Key and IPN Secret Key.
+              </li>
+              <li>
+                In Vercel → Project Settings → Environment Variables, set{' '}
+                <code className="text-slate-200">NOWPAYMENTS_API_KEY</code>,{' '}
+                <code className="text-slate-200">NOWPAYMENTS_IPN_SECRET</code>,{' '}
+                <code className="text-slate-200">SITE_URL</code>, and optionally{' '}
+                <code className="text-slate-200">NOWPAYMENTS_SANDBOX=true</code> for sandbox testing.
+              </li>
+              <li>
+                Set the IPN Callback URL above in NOWPayments and redeploy so new environment variables take effect.
+              </li>
+            </ol>
           </div>
-        </form>
+        </div>
       )}
 
       {/* ========================================================================= */}
@@ -3122,6 +3240,107 @@ export function AdminCenter({
             )}
           </div>
 
+          {/* Maintenance Banner Settings (app_settings: maintenance_banner) */}
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 mt-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-black text-white uppercase tracking-wider">
+                  Maintenance Banner
+                </h4>
+                <p className="text-sm text-slate-400 font-sans">
+                  Show a site-wide maintenance notice in the header across all pages (app_settings: maintenance_banner).
+                </p>
+              </div>
+              <label
+                htmlFor="admin-maint-enabled"
+                className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none text-xs font-bold text-slate-200"
+              >
+                <input
+                  id="admin-maint-enabled"
+                  type="checkbox"
+                  checked={maintenanceBanner.enabled}
+                  onChange={(e) =>
+                    setMaintenanceBanner((prev) => ({ ...prev, enabled: e.target.checked }))
+                  }
+                  className="w-4 h-4 accent-amber-500 rounded"
+                />
+                <span>{maintenanceBanner.enabled ? 'Banner Enabled' : 'Banner Disabled'}</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div>
+                <label
+                  htmlFor="admin-maint-severity"
+                  className="text-xs text-slate-300 font-bold block mb-1"
+                >
+                  Severity
+                </label>
+                <select
+                  id="admin-maint-severity"
+                  value={maintenanceBanner.severity}
+                  onChange={(e) =>
+                    setMaintenanceBanner((prev) => ({
+                      ...prev,
+                      severity:
+                        e.target.value === 'warning' || e.target.value === 'critical'
+                          ? e.target.value
+                          : 'info',
+                    }))
+                  }
+                  className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl py-2 px-3 text-xs text-white font-bold focus:border-amber-500 focus:outline-none"
+                >
+                  <option value="info">Info (notice)</option>
+                  <option value="warning">Warning (scheduled window)</option>
+                  <option value="critical">Critical (degraded service)</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-3">
+                <label
+                  htmlFor="admin-maint-message"
+                  className="text-xs text-slate-300 font-bold block mb-1"
+                >
+                  Maintenance Message
+                </label>
+                <input
+                  id="admin-maint-message"
+                  type="text"
+                  maxLength={240}
+                  value={maintenanceBanner.message}
+                  onChange={(e) =>
+                    setMaintenanceBanner((prev) => ({ ...prev, message: e.target.value }))
+                  }
+                  placeholder={DEFAULT_MAINTENANCE_BANNER.message || 'e.g. Scheduled data-feed maintenance today 22:00–22:15 UTC.'}
+                  className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl py-2 px-3 text-xs text-white focus:border-amber-500 focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={handleSaveMaintenanceBanner}
+                disabled={maintenanceSaving}
+                className="min-h-[44px] py-2 px-4 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs rounded-xl transition shadow disabled:opacity-50 cursor-pointer"
+              >
+                {maintenanceSaving ? 'Saving...' : 'Save Maintenance Banner'}
+              </button>
+            </div>
+
+            {maintenanceStatus && (
+              <div
+                className={`text-xs font-bold px-3 py-2 rounded-xl border ${
+                  maintenanceStatus.type === 'saved'
+                    ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-300'
+                    : 'bg-rose-950/30 border-rose-500/40 text-rose-300'
+                }`}
+              >
+                {maintenanceStatus.text}
+              </div>
+            )}
+          </div>
+
           {/* Minimum Actionable Setup Strength Setting */}
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 mt-4">
             <div className="space-y-1">
@@ -3325,11 +3544,23 @@ export function AdminCenter({
 
           {/* Blog Edit Modal */}
           {isBlogModalOpen && editingPost && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in">
+            <div
+              className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-in fade-in"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="admin-blog-modal-title"
+            >
               <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-2xl">
                 <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                  <div className="font-bold text-sm text-white">Publish / Edit Blog Article</div>
-                  <button type="button" onClick={() => setIsBlogModalOpen(false)} className="text-slate-400 hover:text-white">
+                  <div id="admin-blog-modal-title" className="font-bold text-sm text-white">
+                    Publish / Edit Blog Article
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Close blog article modal"
+                    onClick={() => setIsBlogModalOpen(false)}
+                    className="text-slate-400 hover:text-white"
+                  >
                     ✕
                   </button>
                 </div>

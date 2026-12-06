@@ -39,22 +39,22 @@ export function LandingPage({
       {/* HERO SECTION */}
       <section className="relative pt-2 sm:pt-12 px-2 sm:px-4 max-w-6xl mx-auto text-center space-y-4 sm:space-y-8">
         {/* Top Market Feed Status Line */}
-        <div className="inline-flex items-center gap-2 text-[11px] sm:text-xs font-mono text-emerald-400">
+        <div className="inline-flex items-center gap-2 text-sm font-mono text-emerald-400">
           <span>Deriv WebSocket Live Market Feed</span>
-          <span className="text-slate-600 hidden sm:inline">&middot;</span>
-          <span className="text-slate-300 hidden sm:inline">Free Market Briefing for Every Visitor</span>
+          <span className="text-slate-400 hidden sm:inline">&middot;</span>
+          <span className="text-slate-200 hidden sm:inline">Free Market Briefing for Every Visitor</span>
         </div>
 
         {/* Hero Title & Subtitle */}
         <div className="max-w-4xl mx-auto space-y-3 sm:space-y-5">
-          <h1 className="text-2xl sm:text-5xl lg:text-6xl font-black text-white tracking-tight leading-[1.18] text-balance">
+          <h1 className="type-h1 sm:text-5xl lg:text-6xl font-black text-white tracking-tight text-balance">
             Plain-English{' '}
             <span className="text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 via-teal-300 to-amber-300">
               Market Briefings
             </span>{' '}
             and Measured Risk Checks
           </h1>
-          <p className="text-xs sm:text-lg text-slate-300 max-w-2xl mx-auto leading-relaxed">
+          <p className="text-sm sm:text-lg text-slate-200 max-w-2xl mx-auto leading-relaxed">
             See multi-timeframe trend, daily volatility against 30-day history, key price levels, and scheduled macro events before you look at a chart. Market information only, not advice or a prediction.
           </p>
         </div>
@@ -87,9 +87,9 @@ export function LandingPage({
         </div>
 
         {/* Honest Summary Line */}
-        <div className="pt-1 text-[11px] sm:text-xs font-mono text-slate-400 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+        <div className="pt-1 text-sm font-mono text-slate-300 flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
           <span className="text-emerald-400">No login or credits needed for Market Briefing</span>
-          <span className="text-slate-600">&middot;</span>
+          <span className="text-slate-400">&middot;</span>
           <span className="text-amber-300">
             Setup Scanner is Experimental (
             {onNavigateToResults ? (
@@ -117,22 +117,26 @@ export function LandingPage({
               {/* Dashboard Banner */}
               <div className="relative rounded-2xl overflow-hidden aspect-[21/9] max-h-72 w-full border border-slate-800">
                 <SafeImage
-                  src="https://images.unsplash.com/photo-1642543492481-44e81e3914a7?auto=format&fit=crop&w=1200&q=80"
+                  src="/og-image.jpg"
                   alt={`${siteName} Market Briefing Workspace`}
                   fallbackTitle={`${siteName} Live Market Context`}
-                  className="w-full h-full object-cover opacity-80 transition duration-700"
+                  loading="eager"
+                  fetchPriority="high"
+                  width={1200}
+                  height={630}
+                  className="w-full h-full object-cover opacity-85 transition duration-700"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/40 to-transparent flex items-end p-3 sm:p-6">
                   <div className="flex flex-wrap items-center justify-between w-full gap-2">
                     <div className="text-left font-mono">
-                      <span className="text-[10px] text-emerald-400 uppercase tracking-wider block font-bold">
+                      <span className="text-sm text-emerald-400 uppercase tracking-wider block font-bold">
                         Live Multi-Timeframe Candle &amp; Event Sync
                       </span>
-                      <div className="text-xs sm:text-base font-bold text-white">
+                      <div className="text-sm sm:text-base font-bold text-white">
                         Deriv Live WebSocket &bull; Forex, Crypto &amp; Commodities
                       </div>
                     </div>
-                    <div className="bg-slate-900/90 border border-slate-700 px-2.5 py-1 rounded-xl font-mono text-[11px] sm:text-xs text-slate-200">
+                    <div className="bg-slate-900/90 border border-slate-700 px-3 py-1 rounded-xl font-mono text-sm text-slate-200">
                       9-Section Briefing + Risk Gate
                     </div>
                   </div>
@@ -142,35 +146,35 @@ export function LandingPage({
               {/* 4 Factual Overview Metrics */}
               <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-3 text-left font-mono">
                 <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 sm:p-4">
-                  <span className="text-[10px] text-slate-400 uppercase block tracking-wider">
+                  <span className="text-sm text-slate-300 uppercase block tracking-wider">
                     Market Briefing
                   </span>
                   <div className="text-xl sm:text-2xl font-black text-emerald-400 mt-1">Free Access</div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-500">9 descriptive sections</span>
+                  <span className="text-sm text-slate-400">9 descriptive sections</span>
                 </div>
 
                 <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 sm:p-4">
-                  <span className="text-[10px] text-slate-400 uppercase block tracking-wider">
+                  <span className="text-sm text-slate-300 uppercase block tracking-wider">
                     Market Data Feed
                   </span>
                   <div className="text-xl sm:text-2xl font-black text-teal-300 mt-1">Direct WS</div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-500">60-second briefing refresh</span>
+                  <span className="text-sm text-slate-400">60-second briefing refresh</span>
                 </div>
 
                 <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 sm:p-4">
-                  <span className="text-[10px] text-slate-400 uppercase block tracking-wider">
+                  <span className="text-sm text-slate-300 uppercase block tracking-wider">
                     Conditions Gate
                   </span>
                   <div className="text-xl sm:text-2xl font-black text-amber-300 mt-1">Risk Check</div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-500">News, rollover &amp; feed health</span>
+                  <span className="text-sm text-slate-400">News, rollover &amp; feed health</span>
                 </div>
 
                 <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-3 sm:p-4">
-                  <span className="text-[10px] text-slate-400 uppercase block tracking-wider">
+                  <span className="text-sm text-slate-300 uppercase block tracking-wider">
                     Setup Scanner
                   </span>
-                  <div className="text-xl sm:text-2xl font-black text-slate-200 mt-1">Experimental</div>
-                  <span className="text-[10px] sm:text-[11px] text-slate-500">
+                  <div className="text-xl sm:text-2xl font-black text-slate-100 mt-1">Experimental</div>
+                  <span className="text-sm text-slate-400">
                     {onNavigateToResults ? (
                       <a
                         href="/results"
@@ -196,13 +200,13 @@ export function LandingPage({
       {/* SECTION: WHY PLATFORM (HONEST DESCRIPTIVE CONTEXT) */}
       <section className="px-4 max-w-6xl mx-auto space-y-12">
         <div className="text-center space-y-3 max-w-2xl mx-auto">
-          <span className="text-xs font-mono font-bold uppercase text-emerald-400 tracking-widest">
+          <span className="text-sm font-mono font-bold uppercase text-emerald-400 tracking-widest">
             Honest Market Context
           </span>
-          <h2 className="text-2xl sm:text-4xl font-black text-white text-balance">
+          <h2 className="type-h2 sm:text-4xl font-black text-white text-balance">
             Facts First, Risk Checks Before Indicators
           </h2>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-300 leading-relaxed">
             {siteName} describes observable market state — trend alignment, daily range versus 30-day volatility, key price levels, and macro schedule — without claiming predictive edge.
           </p>
         </div>
@@ -211,12 +215,12 @@ export function LandingPage({
           {/* Card 1: Market Briefing */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-6 space-y-4 hover:border-emerald-500/40 transition">
             <div className="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
               </svg>
             </div>
-            <h3 className="text-lg font-bold text-white font-mono">1. Free Market Briefing</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <h3 className="type-h3 font-bold text-white font-mono">1. Free Market Briefing</h3>
+            <p className="text-sm text-slate-300 leading-relaxed">
               Read a 9-section plain-English summary for any asset: M15/H1/H4/D1 direction, 14-day ATR versus 30 days, nearest support and resistance levels, active UTC session, and 24-hour events.
             </p>
           </div>
@@ -224,12 +228,12 @@ export function LandingPage({
           {/* Card 2: Conditions Gate & 2% Sizing */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-6 space-y-4 hover:border-teal-500/40 transition">
             <div className="w-12 h-12 rounded-2xl bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
               </svg>
             </div>
-            <h3 className="text-lg font-bold text-white font-mono">2. Conditions Gate &amp; 2% Sizing</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <h3 className="type-h3 font-bold text-white font-mono">2. Conditions Gate &amp; 2% Sizing</h3>
+            <p className="text-sm text-slate-300 leading-relaxed">
               Automatically flags market closures, stale quote feeds, high-impact macro windows, daily FX rollover, extreme volatility percentiles, and consecutive loss limits alongside 2% risk sizing math.
             </p>
           </div>
@@ -237,12 +241,12 @@ export function LandingPage({
           {/* Card 3: Experimental Setup Scanner */}
           <div className="bg-slate-900/70 border border-slate-800 rounded-3xl p-6 space-y-4 hover:border-amber-500/40 transition">
             <div className="w-12 h-12 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
               </svg>
             </div>
-            <h3 className="text-lg font-bold text-white font-mono">3. Experimental Setup Scanner</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <h3 className="type-h3 font-bold text-white font-mono">3. Experimental Setup Scanner</h3>
+            <p className="text-sm text-slate-300 leading-relaxed">
               Indicator checks for Quick Trade and MetaTrader 5 are clearly marked Experimental. Read our published historical test summaries at{' '}
               {onNavigateToResults ? (
                 <a
@@ -281,8 +285,8 @@ export function LandingPage({
               <div className="w-8 h-8 rounded-full bg-emerald-500 text-slate-950 font-black text-sm flex items-center justify-center">
                 1
               </div>
-              <h4 className="text-sm font-bold text-white uppercase">Pick an Asset for Briefing</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <h3 className="text-base font-bold text-white uppercase">Pick an Asset for Briefing</h3>
+              <p className="text-sm font-sans text-slate-300 leading-relaxed">
                 Open the cockpit and pick any forex pair, metal, crypto, or index. Your Market Briefing loads immediately without login or credits.
               </p>
             </div>
@@ -291,8 +295,8 @@ export function LandingPage({
               <div className="w-8 h-8 rounded-full bg-teal-400 text-slate-950 font-black text-sm flex items-center justify-center">
                 2
               </div>
-              <h4 className="text-sm font-bold text-white uppercase">Review Risk &amp; Key Levels</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <h3 className="text-base font-bold text-white uppercase">Review Risk &amp; Key Levels</h3>
+              <p className="text-sm font-sans text-slate-300 leading-relaxed">
                 Check the Conditions Gate, daily volatility against the 30-day range, scheduled events in UTC and local time, and copy or share the briefing.
               </p>
             </div>
@@ -301,8 +305,8 @@ export function LandingPage({
               <div className="w-8 h-8 rounded-full bg-amber-400 text-slate-950 font-black text-sm flex items-center justify-center">
                 3
               </div>
-              <h4 className="text-sm font-bold text-white uppercase">Optional Experimental Scanner</h4>
-              <p className="text-xs text-slate-400 leading-relaxed">
+              <h3 className="text-base font-bold text-white uppercase">Optional Experimental Scanner</h3>
+              <p className="text-sm font-sans text-slate-300 leading-relaxed">
                 Switch to Setup Scanner (experimental) for indicator summaries, break-even math, and fixed risk sizing. Always treat scanner output as experimental.
               </p>
             </div>
@@ -579,15 +583,15 @@ export function LandingPage({
 
         <div className="space-y-3.5 font-mono">
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <h4 className="text-sm font-bold text-white">Do I need credits or an account for the Market Briefing?</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <h3 className="text-base font-bold text-white">Do I need credits or an account for the Market Briefing?</h3>
+            <p className="text-sm font-sans text-slate-300 leading-relaxed">
               No. Market Briefing is free for every visitor, including guests, and costs 0 credits. Starter credits only apply if you run the optional Setup Scanner (experimental).
             </p>
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <h4 className="text-sm font-bold text-white">Why is the Setup Scanner labelled Experimental?</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
+            <h3 className="text-base font-bold text-white">Why is the Setup Scanner labelled Experimental?</h3>
+            <p className="text-sm font-sans text-slate-300 leading-relaxed">
               Technical setups are never a prediction or guarantee. We mark the Setup Scanner Experimental and publish our historical backtest and research summaries at{' '}
               {onNavigateToResults ? (
                 <a
@@ -608,16 +612,16 @@ export function LandingPage({
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <h4 className="text-sm font-bold text-white">How is the VIP 30-day timeframe strictly enforced?</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              To prevent unauthorized accounts from taking VIP slots and to ensure systematic access, VIP status is bound to a verified cryptographic activation code or confirmed crypto transaction. Each VIP period is timestamped in the database for exactly 30 calendar days (720 hours).
+            <h3 className="text-base font-bold text-white">How is the VIP 30-day timeframe strictly enforced?</h3>
+            <p className="text-sm font-sans text-slate-300 leading-relaxed">
+              VIP passes last strictly 30 calendar days from activation via verified payment or an admin-issued VIP pass key. There are no hidden recurring charges.
             </p>
           </div>
 
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <h4 className="text-sm font-bold text-white">Which brokers can I use with {siteName}?</h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              {siteName} is a companion market-information and risk tool. You execute your own trades directly on your chosen broker (such as Deriv, ExpertOption, PocketOption, Quotex, or MetaTrader 5). We never accept trading deposits.
+            <h3 className="text-base font-bold text-white">Which brokers can I use with {siteName}?</h3>
+            <p className="text-sm font-sans text-slate-300 leading-relaxed">
+              {siteName} is a companion market-information and risk tool. You execute your own trades directly on your chosen broker (such as Deriv or MetaTrader 5). We never accept trading deposits.
             </p>
           </div>
         </div>

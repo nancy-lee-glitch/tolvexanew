@@ -694,8 +694,9 @@ export function LiveChart({
       const container = containerRef.current;
       container.innerHTML = '';
       const clientW = container.clientWidth;
+      const clientH = container.clientHeight;
       const width = clientW > 0 ? clientW : 360;
-      const height = 250;
+      const height = clientH > 0 ? clientH : 240;
 
       chart = createChart(container, {
         width,
@@ -888,11 +889,12 @@ export function LiveChart({
       if (typeof ResizeObserver !== 'undefined') {
         resizeObserver = new ResizeObserver((entries) => {
           if (isDisposed || !chartRef.current || !entries || entries.length === 0) return;
-          const { width: newWidth } = entries[0].contentRect;
+          const { width: newWidth, height: newHeight } = entries[0].contentRect;
           if (newWidth > 50) {
             try {
               chartRef.current.applyOptions({
                 width: newWidth,
+                ...(newHeight > 80 ? { height: newHeight } : {}),
                 timeScale: {
                   rightOffset: newWidth < 640 ? 10 : 8,
                 },
@@ -1455,7 +1457,7 @@ export function LiveChart({
       )}
 
       {/* Chart Control Toolbar: Style + Levels Toggle + Timeframes (Tick..5s..1m..M5..D1) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11px] border-b border-slate-800/60">
+      <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs sm:text-sm border-b border-slate-800/60">
         {/* Left: Chart Style + Key Levels Toggle */}
         <div className="flex items-center gap-1 shrink-0">
           {[
@@ -1467,7 +1469,7 @@ export function LiveChart({
               key={type.id}
               type="button"
               onClick={() => setChartType(type.id as ChartType)}
-              className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+              className={`min-h-[44px] px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
                 chartType === type.id
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                   : 'text-slate-400 hover:text-white hover:bg-slate-800'
@@ -1484,7 +1486,7 @@ export function LiveChart({
             id="chart-toggle-levels"
             onClick={() => setShowLevels((prev) => !prev)}
             title="Toggle Market Context key levels (PDH/PDL, PWH/PWL, pivots, round numbers)"
-            className={`px-2 py-0.5 rounded-md font-bold transition cursor-pointer ${
+            className={`min-h-[44px] px-2.5 py-1.5 rounded-lg font-bold transition cursor-pointer ${
               showLevels
                 ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                 : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
@@ -1495,7 +1497,7 @@ export function LiveChart({
         </div>
 
         {/* Right: Timeframe Selector (Tick -> D1) */}
-        <div className="flex items-center gap-1 overflow-x-auto scrollbar-none max-w-full">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar max-w-full">
           {(
             [
               { id: 'tick', label: 'Tick' },
@@ -1513,7 +1515,7 @@ export function LiveChart({
               key={tf.id}
               type="button"
               onClick={() => handleSelectInterval(tf.id)}
-              className={`px-2 py-0.5 rounded-md font-bold transition shrink-0 cursor-pointer ${
+              className={`min-h-[44px] px-2.5 py-1.5 rounded-lg font-bold transition shrink-0 cursor-pointer ${
                 interval === tf.id
                   ? 'bg-slate-800 text-white border border-slate-700 shadow-sm'
                   : 'text-slate-500 hover:text-slate-300'
@@ -1525,19 +1527,19 @@ export function LiveChart({
         </div>
       </div>
 
-      {/* Lightweight Charts HTML5 Canvas Container */}
+      {/* Lightweight Charts HTML5 Canvas Container (clamp keeps verdict & key facts visible) */}
       <div className="relative mt-2">
         <div
           ref={containerRef}
           id="tradingview-lightweight-chart-container"
-          className={`w-full min-h-[250px] touch-pan-x touch-pan-y rounded-xl overflow-hidden cursor-crosshair ${
+          className={`w-full h-[clamp(210px,32dvh,360px)] touch-pan-x touch-pan-y rounded-xl overflow-hidden cursor-crosshair ${
             useFallbackCanvas ? 'hidden' : 'block'
           }`}
         />
 
         {/* Resilient Native Canvas Sparkline Fallback */}
         {useFallbackCanvas && (
-          <div className="w-full h-[250px] bg-slate-950 rounded-xl p-2 flex flex-col justify-end">
+          <div className="w-full h-[clamp(210px,32dvh,360px)] bg-slate-950 rounded-xl p-2 flex flex-col justify-end">
             <canvas ref={fallbackCanvasRef} width={400} height={200} className="w-full h-full block" />
           </div>
         )}
@@ -1556,7 +1558,7 @@ export function LiveChart({
               className="absolute inset-0 flex items-center justify-center bg-slate-950/75 rounded-xl z-10 px-4 text-center"
             >
               <div className="px-4 py-3 rounded-xl bg-slate-900/95 border border-slate-700/80 shadow-lg max-w-xs space-y-2.5">
-                <div className="text-xs font-bold text-slate-200 leading-snug">
+                <div className="text-sm font-bold text-slate-200 leading-snug">
                   {emptyOverlay.message}
                 </div>
                 {emptyOverlay.showRetry && (
@@ -1564,7 +1566,7 @@ export function LiveChart({
                     type="button"
                     data-testid="chart-retry-btn"
                     onClick={handleRetryChart}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-xs transition cursor-pointer"
+                    className="min-h-[44px] px-4 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 font-bold text-sm transition cursor-pointer"
                   >
                     Retry
                   </button>

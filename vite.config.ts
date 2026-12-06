@@ -1,5 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import crypto from 'crypto';
+import fs from 'fs';
 import path from 'path';
 import url from 'url';
 import { defineConfig, type Plugin } from 'vite';
@@ -23,6 +25,14 @@ function apiDevMiddleware(): Plugin {
         else if (pathname === '/api/admin/orders') routeFile = './api/admin/orders.ts';
         else if (pathname === '/api/admin/audit') routeFile = './api/admin/audit.ts';
         else if (pathname === '/api/signals/log') routeFile = './api/signals/log.ts';
+        else if (pathname === '/api/signals/settle') routeFile = './api/signals/settle.ts';
+        else if (pathname === '/api/signals/scan-access') routeFile = './api/signals/scan-access.ts';
+        else if (pathname === '/api/payments/billing') routeFile = './api/payments/billing.ts';
+        else if (pathname === '/api/payments/config-status') routeFile = './api/payments/config-status.ts';
+        else if (pathname === '/api/payments/create') routeFile = './api/payments/create.ts';
+        else if (pathname === '/api/payments/direct') routeFile = './api/payments/direct.ts';
+        else if (pathname === '/api/payments/ipn') routeFile = './api/payments/ipn.ts';
+        else if (pathname === '/api/payments/status') routeFile = './api/payments/status.ts';
 
         if (routeFile) {
           try {
@@ -70,9 +80,78 @@ function apiDevMiddleware(): Plugin {
   };
 }
 
+function swBuildHashPlugin(): Plugin {
+  return {
+    name: 'sw-build-hash',
+    apply: 'build',
+    closeBundle() {
+      const distDir = path.resolve(__dirname, 'dist');
+      const swPath = path.join(distDir, 'sw.js');
+      if (!fs.existsSync(swPath)) return;
+
+      const hash = crypto.createHash('sha256');
+      const assetsDir = path.join(distDir, 'assets');
+      if (fs.existsSync(assetsDir)) {
+        const files = fs.readdirSync(assetsDir).sort();
+        for (const f of files) {
+          hash.update(f);
+        }
+      }
+      const indexHtml = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexHtml)) {
+        hash.update(fs.readFileSync(indexHtml));
+      }
+      const buildHash = hash.digest('hex').slice(0, 10);
+      const swContent = fs.readFileSync(swPath, 'utf8');
+      const stamped = swContent.replaceAll('__BUILD_HASH__', buildHash);
+      fs.writeFileSync(swPath, stamped, 'utf8');
+    },
+  };
+}
+
+function fontPreloadPlugin(): Plugin {
+  const TARGET_FONT_PREFIXES = [
+    'inter-latin-wght-normal',
+    'jetbrains-mono-latin-400-normal',
+    'jetbrains-mono-latin-700-normal',
+  ];
+
+  return {
+    name: 'self-hosted-font-preload',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        if (!ctx?.bundle) return html;
+        const preloadTags: string[] = [];
+        const fileNames = Object.keys(ctx.bundle).sort();
+        for (const prefix of TARGET_FONT_PREFIXES) {
+          const match = fileNames.find(
+            (name) => name.includes(prefix) && name.endsWith('.woff2')
+          );
+          if (match) {
+            const href = match.startsWith('/') ? match : `/${match}`;
+            preloadTags.push(
+              `    <link rel="preload" as="font" type="font/woff2" href="${href}" crossorigin />`
+            );
+          }
+        }
+        if (preloadTags.length === 0) return html;
+        return html.replace('</head>', `${preloadTags.join('\n')}\n  </head>`);
+      },
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), apiDevMiddleware()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      apiDevMiddleware(),
+      fontPreloadPlugin(),
+      swBuildHashPlugin(),
+    ],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

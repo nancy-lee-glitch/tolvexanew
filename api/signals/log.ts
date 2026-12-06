@@ -2,6 +2,11 @@ import { z } from 'zod';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { authenticateRequest } from '../_lib/auth.js';
 import { checkRateLimit } from '../_lib/rateLimit.js';
+import {
+  isSyntheticAssetName,
+  parseExpirySeconds,
+  resolveSignalProfile,
+} from '../_lib/settlement.js';
 
 const MAX_BODY_BYTES = 32 * 1024;
 const MAX_INPUTS_SNAPSHOT_BYTES = 8 * 1024;
@@ -153,6 +158,26 @@ export default async function handler(req: any, res: any) {
   // 4. Insert into public.signals using service role (created_at generated exclusively by DB/server)
   try {
     const supabase = getSupabaseAdmin();
+    const nowMs = Date.now();
+    const createdAtIso = new Date(nowMs).toISOString();
+    const createdAtSec = Math.floor(nowMs / 1000);
+    const resolvedProfile = resolveSignalProfile({
+      profile: payload.profile ?? null,
+      direction: payload.direction,
+    });
+
+    let expiryEpoch: number | null = null;
+    let payoutPct: number | null = null;
+    if (resolvedProfile === 'BINARY_QUICK' && payload.direction !== 'WAIT') {
+      const durationSec = parseExpirySeconds(payload.expiry || payload.timeframe);
+      expiryEpoch = createdAtSec + durationSec;
+      const snapPayout = Number(mergedInputsSnapshot.payoutPct);
+      payoutPct =
+        Number.isFinite(snapPayout) && snapPayout > 0 && snapPayout <= 100
+          ? parseFloat(snapPayout.toFixed(2))
+          : 85;
+    }
+
     const { data, error } = await supabase
       .from('signals')
       .insert({
@@ -169,16 +194,21 @@ export default async function handler(req: any, res: any) {
         confluence_factors: payload.confluence_factors || [],
         setup_name: payload.setup_name || 'Algorithmic Signal',
         engine: payload.engine || null,
-        profile: payload.profile || null,
+        profile: resolvedProfile,
         platform: payload.platform || null,
         expiry: payload.expiry || null,
         strength: payload.strength || null,
-        inputs_snapshot: mergedInputsSnapshot,
+        inputs_snapshot: {
+          ...mergedInputsSnapshot,
+          ...(isSyntheticAssetName(payload.asset) ? { market: 'synthetic_index' } : {}),
+        },
         feed_source: payload.feed_source || null,
-        created_at: new Date().toISOString(),
+        created_at: createdAtIso,
         valid_until: payload.valid_until || null,
+        expiry_epoch: expiryEpoch,
+        payout_pct: payoutPct,
       })
-      .select('id, created_at')
+      .select('id, created_at, expiry_epoch')
       .single();
 
     if (error) {
@@ -190,6 +220,7 @@ export default async function handler(req: any, res: any) {
       ok: true,
       signalId: data.id,
       createdAt: data.created_at,
+      expiryEpoch: data.expiry_epoch ?? expiryEpoch,
     });
   } catch (err: any) {
     console.error('[Signal Log Exception]', err);

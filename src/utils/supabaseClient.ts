@@ -7,6 +7,13 @@ import {
   type JournalEntry,
   type JournalEntryInput,
 } from './journal.ts';
+import {
+  normalizeCalibrationRows,
+  normalizePerformanceRows,
+  type PublicConfidenceCalibrationRow,
+  type PublicPerformanceStatRow,
+  type UserSignalHistoryRow,
+} from './performanceHistory.ts';
 
 let supabaseInstance: SupabaseClient | null = null;
 let currentConfigKey = '';
@@ -941,21 +948,34 @@ export async function fetchUpcomingMarketEvents(hoursAhead = 24): Promise<Market
   }
 }
 
+export interface LoggedSignalAck {
+  ok: boolean;
+  signalId?: string;
+  createdAt?: string;
+  expiryEpoch?: number | null;
+}
+
 /**
  * Record Quantitative Signal via server-authoritative POST /api/signals/log
  * User ID is extracted from verified token on server; client direct inserts to signals are revoked.
  */
-export async function logSignalToSupabase(signal: any, _userId?: number | null): Promise<boolean> {
+export async function logSignalToSupabase(signal: any, _userId?: number | null): Promise<LoggedSignalAck> {
   try {
     const client = getSupabaseClient();
     const session = (await client?.auth.getSession())?.data?.session;
     const token = session?.access_token || '';
+    if (!token) return { ok: false };
+
+    const inputsSnapshot: Record<string, unknown> = {
+      ...(signal.inputsSnapshot && typeof signal.inputsSnapshot === 'object' ? signal.inputsSnapshot : {}),
+      ...(typeof signal.payoutPct === 'number' && signal.payoutPct > 0 ? { payoutPct: signal.payoutPct } : {}),
+    };
 
     const res = await secureFetch('/api/signals/log', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         asset: signal.symbol || signal.asset,
@@ -978,7 +998,7 @@ export async function logSignalToSupabase(signal: any, _userId?: number | null):
         platform: signal.platform,
         expiry: signal.expiry || signal.timeframe,
         strength: signal.strength,
-        inputs_snapshot: signal.inputsSnapshot || {},
+        inputs_snapshot: inputsSnapshot,
         ...(signal.conditionsOverride
           ? { conditions_override: signal.conditionsOverride }
           : {}),
@@ -987,28 +1007,237 @@ export async function logSignalToSupabase(signal: any, _userId?: number | null):
       }),
     });
 
-    return res.ok;
+    if (!res.ok) return { ok: false };
+    const body = res.data || {};
+    return {
+      ok: Boolean(body?.ok ?? true),
+      signalId: typeof body?.signalId === 'string' ? body.signalId : undefined,
+      createdAt: typeof body?.createdAt === 'string' ? body.createdAt : undefined,
+      expiryEpoch: typeof body?.expiryEpoch === 'number' ? body.expiryEpoch : null,
+    };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
 /**
- * Outcome recording stub
- * Trade outcomes are settled exclusively on the server in Stage 4 to prevent
- * client-side win rate manipulation. Direct client inserts are strictly prohibited.
+ * Trigger server-side objective signal settlement via POST /api/signals/settle.
+ * Clients can never write outcomes; they can only ask the server to evaluate their expired signals.
+ */
+export async function requestSignalSettlement(signalId?: string): Promise<{
+  ok: boolean;
+  settledCount: number;
+  results: Array<{
+    signalId: string;
+    status: 'SETTLED' | 'ALREADY_SETTLED' | 'PENDING' | 'SKIPPED' | 'ERROR';
+    outcome?: 'WIN' | 'LOSS' | 'DRAW' | null;
+    settlementPrice?: number | null;
+    rMultiple?: number | null;
+    integrityFlagged?: boolean;
+    integrityReason?: string | null;
+    reason?: string;
+  }>;
+  error?: string;
+}> {
+  try {
+    const client = getSupabaseClient();
+    const session = (await client?.auth.getSession())?.data?.session;
+    const token = session?.access_token || '';
+    if (!token) {
+      return { ok: false, settledCount: 0, results: [], error: 'Sign in required.' };
+    }
+
+    const res = await secureFetch('/api/signals/settle', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(signalId ? { signalId } : {}),
+    });
+
+    const body = res.data || {};
+    if (!res.ok || !body?.ok) {
+      return {
+        ok: false,
+        settledCount: 0,
+        results: [],
+        error: res.error || body?.error || 'Could not refresh signal settlement.',
+      };
+    }
+
+    return {
+      ok: true,
+      settledCount: Number(body.settledCount ?? 0),
+      results: Array.isArray(body.results) ? body.results : [],
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      settledCount: 0,
+      results: [],
+      error: err?.message || 'Network error requesting settlement.',
+    };
+  }
+}
+
+/**
+ * Fetch public aggregate performance strictly from public.public_performance_stats
+ * and public.public_confidence_calibration (never raw user rows or client outcomes).
+ */
+export async function fetchPublicPerformanceStats(): Promise<{
+  ok: boolean;
+  rows: PublicPerformanceStatRow[];
+  calibrationByProfile: Record<'BINARY_QUICK' | 'MT5', PublicConfidenceCalibrationRow[]>;
+  error?: string;
+}> {
+  const emptyCalibration: Record<'BINARY_QUICK' | 'MT5', PublicConfidenceCalibrationRow[]> = {
+    BINARY_QUICK: [],
+    MT5: [],
+  };
+
+  const client = getSupabaseClient();
+  if (!client || !isSupabaseConfigured()) {
+    return { ok: false, rows: [], calibrationByProfile: emptyCalibration, error: 'Database not connected.' };
+  }
+
+  try {
+    const [statsRes, calRes] = await Promise.all([
+      client.from('public_performance_stats').select('*'),
+      client.from('public_confidence_calibration').select('*'),
+    ]);
+
+    if (statsRes.error) {
+      return {
+        ok: false,
+        rows: [],
+        calibrationByProfile: emptyCalibration,
+        error: statsRes.error.message,
+      };
+    }
+
+    const rows = normalizePerformanceRows(Array.isArray(statsRes.data) ? statsRes.data : []);
+    const calibrationByProfile =
+      !calRes.error && Array.isArray(calRes.data)
+        ? normalizeCalibrationRows(calRes.data)
+        : emptyCalibration;
+
+    return {
+      ok: true,
+      rows,
+      calibrationByProfile,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      rows: [],
+      calibrationByProfile: emptyCalibration,
+      error: err?.message || 'Failed to load public performance ledger.',
+    };
+  }
+}
+
+/**
+ * Fetch the authenticated user's own signals with server-settled outcomes for "My history".
+ */
+export async function fetchUserSignalHistory(userId: number): Promise<{
+  ok: boolean;
+  rows: UserSignalHistoryRow[];
+  error?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, rows: [], error: 'Database client not connected.' };
+  }
+
+  try {
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user) {
+      return { ok: false, rows: [], error: 'Sign in required to view your signal history.' };
+    }
+
+    const { data, error } = await client
+      .from('signals')
+      .select(
+        'id, asset, timeframe, expiry, direction, profile, platform, entry_price, stop_loss, take_profit_1, strength, payout_pct, expiry_epoch, created_at, settled_at, outcome, settlement_price, r_multiple, settled_reason, integrity_flagged, integrity_reason'
+      )
+      .eq('user_id', userId)
+      .neq('direction', 'WAIT')
+      .order('created_at', { ascending: false })
+      .limit(500);
+
+    if (error) {
+      return { ok: false, rows: [], error: error.message };
+    }
+
+    const rows: UserSignalHistoryRow[] = (Array.isArray(data) ? data : []).map((r: any) => {
+      const dir = String(r.direction || 'CALL').toUpperCase() as UserSignalHistoryRow['direction'];
+      const rawProf = String(r.profile || '').toUpperCase();
+      const profile: 'BINARY_QUICK' | 'MT5' =
+        rawProf === 'MT5' || (rawProf !== 'BINARY_QUICK' && (dir === 'BUY' || dir === 'SELL'))
+          ? 'MT5'
+          : 'BINARY_QUICK';
+      return {
+        id: String(r.id),
+        asset: String(r.asset || ''),
+        timeframe: String(r.timeframe || ''),
+        expiry: r.expiry ? String(r.expiry) : null,
+        direction: dir,
+        profile,
+        platform: r.platform ? String(r.platform) : null,
+        entry_price: Number(r.entry_price || 0),
+        stop_loss: r.stop_loss !== null && r.stop_loss !== undefined ? Number(r.stop_loss) : null,
+        take_profit_1:
+          r.take_profit_1 !== null && r.take_profit_1 !== undefined ? Number(r.take_profit_1) : null,
+        strength:
+          r.strength === 'Low' || r.strength === 'Medium' || r.strength === 'High'
+            ? r.strength
+            : null,
+        payout_pct: r.payout_pct !== null && r.payout_pct !== undefined ? Number(r.payout_pct) : null,
+        expiry_epoch:
+          r.expiry_epoch !== null && r.expiry_epoch !== undefined ? Number(r.expiry_epoch) : null,
+        created_at: String(r.created_at || ''),
+        settled_at: r.settled_at ? String(r.settled_at) : null,
+        outcome:
+          r.outcome === 'WIN' || r.outcome === 'LOSS' || r.outcome === 'DRAW'
+            ? r.outcome
+            : null,
+        settlement_price:
+          r.settlement_price !== null && r.settlement_price !== undefined
+            ? Number(r.settlement_price)
+            : null,
+        r_multiple:
+          r.r_multiple !== null && r.r_multiple !== undefined ? Number(r.r_multiple) : null,
+        settled_reason: r.settled_reason ? String(r.settled_reason) : null,
+        integrity_flagged: Boolean(r.integrity_flagged),
+        integrity_reason: r.integrity_reason ? String(r.integrity_reason) : null,
+      };
+    });
+
+    return { ok: true, rows };
+  } catch (err: any) {
+    return {
+      ok: false,
+      rows: [],
+      error: err?.message || 'Unable to load your signal history.',
+    };
+  }
+}
+
+/**
+ * Disabled legacy client outcome mutator.
+ * Trade outcomes are settled exclusively on the server via /api/signals/settle.
  */
 export async function logOutcomeToSupabase(
   _outcome: 'WIN' | 'LOSS',
   _signal: any,
   _userId?: number | null
 ): Promise<boolean> {
-  // Outcomes are settled server-side in Stage 4
-  return true;
+  return false;
 }
 
 /**
- * Fetch recent non-WAIT signals and settled outcomes for a specific asset and VIP user.
+ * Fetch recent non-WAIT signals and server-settled outcomes for a specific asset and VIP user.
  * Used exclusively to plot historical markers on the chart for VIP accounts.
  */
 export async function fetchUserAssetSignalMarkers(
@@ -1030,7 +1259,7 @@ export async function fetchUserAssetSignalMarkers(
   try {
     const { data: sigRows, error: sigErr } = await client
       .from('signals')
-      .select('id, asset, direction, entry_price, timeframe, created_at')
+      .select('id, asset, direction, entry_price, timeframe, created_at, outcome')
       .eq('user_id', userId)
       .in('asset', assetCandidates)
       .neq('direction', 'WAIT')
@@ -1041,8 +1270,14 @@ export async function fetchUserAssetSignalMarkers(
       return [];
     }
 
-    const sigIds = sigRows.map((r) => r.id).filter(Boolean);
+    const sigIds = sigRows.filter((r) => !r.outcome).map((r) => r.id).filter(Boolean);
     const outcomeMap = new Map<string, 'WIN' | 'LOSS' | 'DRAW'>();
+
+    for (const r of sigRows) {
+      if (r.outcome === 'WIN' || r.outcome === 'LOSS' || r.outcome === 'DRAW') {
+        outcomeMap.set(String(r.id), r.outcome);
+      }
+    }
 
     if (sigIds.length > 0) {
       const { data: outcomeRows, error: outErr } = await client

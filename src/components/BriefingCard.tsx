@@ -80,7 +80,7 @@ export function BriefingCard({
           type="button"
           data-testid="copy-briefing-btn"
           onClick={handleCopyBriefing}
-          className="self-start sm:self-center shrink-0 whitespace-nowrap py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-mono font-bold text-emerald-300 transition cursor-pointer"
+          className="self-start sm:self-center shrink-0 whitespace-nowrap min-h-[44px] py-2 px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-sm font-mono font-bold text-emerald-300 transition cursor-pointer"
         >
           {copied ? '✓ Copied briefing' : 'Copy briefing'}
         </button>
@@ -131,7 +131,7 @@ export function BriefingCard({
               {sec.sentences.map((sentence, idx) => (
                 <p
                   key={idx}
-                  className={`text-xs sm:text-sm leading-relaxed tabular-nums ${
+                  className={`text-sm leading-relaxed tabular-nums ${
                     sec.id === 'data_note' && sentence === briefing.disclaimer
                       ? 'text-emerald-300/90 font-medium pt-0.5'
                       : 'text-slate-200'
@@ -152,10 +152,10 @@ export function BriefingCard({
           data-testid="toggle-briefing-tables-btn"
           aria-expanded={showTables}
           onClick={() => setShowTables((v) => !v)}
-          className="w-full py-2.5 px-3 rounded-xl bg-slate-950 hover:bg-slate-800/80 border border-slate-800 text-xs font-mono font-semibold text-slate-200 flex items-center justify-between transition cursor-pointer"
+          className="w-full min-h-[44px] py-2.5 px-3.5 rounded-xl bg-slate-950 hover:bg-slate-800/80 border border-slate-800 text-sm font-mono font-semibold text-slate-200 flex items-center justify-between transition cursor-pointer"
         >
           <span>Detailed trend, levels, and session tables</span>
-          <span className="text-emerald-400">{showTables ? '▲ Hide tables' : '▼ Show tables'}</span>
+          <span className="text-emerald-400 shrink-0 ml-2">{showTables ? '▲ Hide tables' : '▼ Show tables'}</span>
         </button>
 
         {showTables && (

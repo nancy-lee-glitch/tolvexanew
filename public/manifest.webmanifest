@@ -1,14 +1,15 @@
 {
   "id": "/",
-  "name": "Tickvere – Live Market Analysis Companion",
+  "name": "Tickvere",
   "short_name": "Tickvere",
-  "description": "Live market analysis companion with multi-timeframe confluence and capital risk management.",
+  "description": "Live market analysis companion with plain-English market briefings, historical test transparency, and capital risk tools.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
   "background_color": "#020617",
   "theme_color": "#020617",
+  "categories": ["finance", "utilities"],
   "icons": [
     {
       "src": "/pwa-192x192.png",

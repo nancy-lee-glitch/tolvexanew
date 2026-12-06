@@ -118,8 +118,53 @@ export function MarketContextPanel({ context, isLoading = false }: MarketContext
               </span>
             </div>
 
-            <div className="overflow-x-auto border border-slate-800 rounded-xl">
-              <table className="w-full text-left font-mono text-[11px] tabular-nums border-collapse">
+            {/* Mobile Trend Cards (< 768px) */}
+            <div className="md:hidden grid grid-cols-1 gap-2" data-testid="context-trend-mobile-cards">
+              {trendTable.map((row) => {
+                const dirClass =
+                  row.direction === 'Bullish'
+                    ? 'text-emerald-400'
+                    : row.direction === 'Bearish'
+                    ? 'text-rose-400'
+                    : 'text-slate-400';
+
+                const distLabel =
+                  row.distancePips !== null && row.distancePct !== null
+                    ? distanceUnit === 'price'
+                      ? (() => {
+                          const priceDiff =
+                            row.lastClose !== null && row.ema21 !== null
+                              ? row.lastClose - row.ema21
+                              : row.distancePips * context.pipSize;
+                          return `${priceDiff >= 0 ? '+' : ''}${priceDiff.toFixed(decimals)} (${row.distancePct >= 0 ? '+' : ''}${row.distancePct.toFixed(2)}%)`;
+                        })()
+                      : `${row.distancePips >= 0 ? '+' : ''}${row.distancePips.toFixed(1)} ${formatDistanceUnitWord(row.distancePips, distanceUnit)} (${row.distancePct >= 0 ? '+' : ''}${row.distancePct.toFixed(2)}%)`
+                    : 'Insufficient data';
+
+                return (
+                  <div
+                    key={row.timeframe}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-sm tabular-nums space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-white">{row.timeframe}</span>
+                      <span className={`font-bold ${dirClass}`}>{row.direction}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                      <span>Strength: <strong className="text-slate-200">{row.strength}</strong></span>
+                      <span className="text-slate-400">n={row.sampleCount} bars</span>
+                    </div>
+                    <div className="text-xs text-slate-300">
+                      Dist EMA 21: <span className="text-slate-200 font-semibold">{distLabel}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop Trend Table (>= 768px) */}
+            <div className="hidden md:block overflow-x-auto border border-slate-800 rounded-xl">
+              <table className="w-full text-left font-mono text-xs sm:text-sm tabular-nums border-collapse">
                 <thead>
                   <tr className="border-b border-slate-800 bg-slate-900/60 text-slate-400">
                     <th className="py-2 px-3 font-medium">Timeframe</th>

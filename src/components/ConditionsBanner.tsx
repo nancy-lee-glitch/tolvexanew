@@ -83,7 +83,7 @@ export function ConditionsBanner({
             type="button"
             onClick={onToggleExpand}
             aria-expanded={isExpanded}
-            className="text-[11px] font-mono font-bold px-2 py-1 rounded-lg bg-slate-950/50 hover:bg-slate-900/80 border border-slate-700/60 text-slate-200 shrink-0 cursor-pointer transition"
+            className="min-h-[44px] text-xs sm:text-sm font-mono font-bold px-3 py-1.5 rounded-lg bg-slate-950/50 hover:bg-slate-900/80 border border-slate-700/60 text-slate-200 shrink-0 cursor-pointer transition"
           >
             {isExpanded ? 'Hide reasons' : `Show reasons (${reasons.length})`}
           </button>
@@ -91,7 +91,7 @@ export function ConditionsBanner({
       </div>
 
       {isExpanded && reasons.length > 0 && (
-        <ul data-testid="conditions-reasons-list" className="space-y-1 text-xs leading-snug pl-1">
+        <ul data-testid="conditions-reasons-list" className="space-y-1.5 text-sm leading-snug pl-1">
           {reasons.map((reason) => (
             <li key={reason.code} className="flex items-start gap-2">
               <span className={`font-bold shrink-0 ${palette.bullet}`}>&bull;</span>
@@ -102,12 +102,12 @@ export function ConditionsBanner({
       )}
 
       {nextBetterWindowText && (
-        <p data-testid="conditions-next-window" className={`text-xs font-mono font-semibold ${palette.windowText}`}>
+        <p data-testid="conditions-next-window" className={`text-sm font-mono font-semibold ${palette.windowText}`}>
           Next better window: {nextBetterWindowText}
         </p>
       )}
 
-      <p className="text-[11px] text-slate-300/85 leading-snug">
+      <p className="text-xs sm:text-sm text-slate-300/85 leading-snug">
         {CONDITIONS_DISCLAIMER_TEXT}
       </p>
     </section>

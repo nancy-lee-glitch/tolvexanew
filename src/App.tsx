@@ -12,6 +12,7 @@ import type {
   SiteSettings,
   ExternalBrokerConfig,
   BrokersSettings,
+  NowPaymentsPayment,
 } from './types.ts';
 import type { Candle } from './services/liveFeed.ts';
 import {
@@ -25,6 +26,7 @@ import {
 } from './utils/chartOverlays.ts';
 import { MarketRadar } from './components/MarketRadar.tsx';
 import { LiveTicker, ASSETS } from './components/LiveTicker.tsx';
+import { AssetPicker } from './components/AssetPicker.tsx';
 import { getDefaultActiveAsset } from './services/symbolMap.ts';
 import { getOrFetchCandles } from './services/candleStore.ts';
 import { SignalEngine } from './components/SignalEngine.tsx';
@@ -32,6 +34,9 @@ import { RiskAdvisor } from './components/RiskAdvisor.tsx';
 import { ConditionsBanner } from './components/ConditionsBanner.tsx';
 import { BriefingCard } from './components/BriefingCard.tsx';
 import { ResultsPage } from './components/ResultsPage.tsx';
+import { InstallPage } from './components/InstallPage.tsx';
+import { InstallBanner } from './components/InstallBanner.tsx';
+import { SwUpdatePrompt } from './components/SwUpdatePrompt.tsx';
 import { RiskToolkitTab } from './components/RiskToolkitTab.tsx';
 import { JournalTab } from './components/JournalTab.tsx';
 import { LearnTab } from './components/LearnTab.tsx';
@@ -42,9 +47,21 @@ import {
 } from './utils/conditions.ts';
 import { computeJournalRiskCounters, type JournalEntry } from './utils/journal.ts';
 import { buildMarketBriefing } from './utils/briefing.ts';
+import {
+  COCKPIT_NAV_ITEMS,
+  isLikelyOnScreenKeyboardOpen,
+} from './utils/pwaAppShell.ts';
 import { DebugDiagnosticsPanel } from './components/DebugDiagnosticsPanel.tsx';
 import { reportChartDiagnostics } from './utils/chartDiagnostics.ts';
-import { CryptoCheckout } from './components/CryptoCheckout.tsx';
+import { PricingCheckoutView } from './components/PricingCheckoutView.tsx';
+import { BillingPage } from './components/BillingPage.tsx';
+import { BillingNudgeBanner } from './components/BillingNudgeBanner.tsx';
+import {
+  DEFAULT_CREDIT_COSTS,
+  DEFAULT_SCANNER_LIMITS,
+  type CreditCostsConfig,
+  type ScannerLimitsConfig,
+} from './utils/billingLogic.ts';
 const AdminCenter = React.lazy(() =>
   import('./components/AdminCenter.tsx').then((m) => ({ default: m.AdminCenter }))
 );
@@ -52,7 +69,8 @@ import { LandingPage } from './components/LandingPage.tsx';
 import { BlogSection } from './components/BlogSection.tsx';
 import { AboutPage } from './components/AboutPage.tsx';
 import { PerformancePage } from './components/PerformancePage.tsx';
-import { LegalPages } from './components/LegalPages.tsx';
+import { MyHistoryPage } from './components/MyHistoryPage.tsx';
+import { LegalPages, type LegalTab } from './components/LegalPages.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { VipSafeRadarModal } from './components/VipSafeRadarModal.tsx';
 import { GuidedTourCoachMark } from './components/GuidedTourCoachMark.tsx';
@@ -67,6 +85,7 @@ import {
   getBrokersSettings,
   fetchRemoteBrokersSettings,
   fetchRemoteConditionsConfig,
+  fetchRemoteCreditCostsAndLimits,
   getConditionsConfig,
   getUserDailyLossLimitCount,
   getUserDailyLossLimitUsd,
@@ -117,7 +136,10 @@ export default function App() {
   const [selectedArticle, setSelectedArticle] = useState<BlogArticle | null>(null);
   const [isVipRadarOpen, setIsVipRadarOpen] = useState<boolean>(false);
   const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(false);
-  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState<boolean>(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState<boolean>(false);
+  const [isHeaderAssetPickerOpen, setIsHeaderAssetPickerOpen] = useState<boolean>(false);
+  const [isKeyboardOpen, setIsKeyboardOpen] = useState<boolean>(false);
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Broker & Referral Integration State
   const [brokersSettings, setBrokersSettings] = useState<BrokersSettings>(getBrokersSettings());
@@ -132,6 +154,64 @@ export default function App() {
     window.addEventListener('pulsetrade_brokers_changed', handleBrokersChanged);
     return () => window.removeEventListener('pulsetrade_brokers_changed', handleBrokersChanged);
   }, []);
+
+  // Detect on-screen virtual keyboard so mobile bottom navigation stays out of the way
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let baselineHeight = window.innerHeight;
+
+    const evaluateKeyboard = () => {
+      const active = document.activeElement as HTMLElement | null;
+      const activeTag = active?.tagName || '';
+      const activeType = active instanceof HTMLInputElement ? active.type : '';
+      const vvHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (window.innerHeight > baselineHeight && !activeTag) {
+        baselineHeight = window.innerHeight;
+      }
+      setIsKeyboardOpen(
+        isLikelyOnScreenKeyboardOpen({
+          layoutViewportHeight: baselineHeight,
+          visualViewportHeight: vvHeight,
+          activeTagName: activeTag,
+          activeInputType: activeType,
+        })
+      );
+    };
+
+    const handleFocusOut = () => {
+      window.setTimeout(evaluateKeyboard, 120);
+    };
+
+    window.visualViewport?.addEventListener('resize', evaluateKeyboard);
+    window.addEventListener('focusin', evaluateKeyboard);
+    window.addEventListener('focusout', handleFocusOut);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', evaluateKeyboard);
+      window.removeEventListener('focusin', evaluateKeyboard);
+      window.removeEventListener('focusout', handleFocusOut);
+    };
+  }, []);
+
+  // Close profile menu on outside click or Escape key
+  useEffect(() => {
+    if (!isProfileMenuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isProfileMenuOpen]);
 
   const [cockpitTab, setCockpitTab] = useState<CockpitTab>(() => readSavedCockpitTab(null));
 
@@ -150,30 +230,64 @@ export default function App() {
     [user?.id]
   );
 
+  const [legalInitialTab, setLegalInitialTab] = useState<LegalTab>('terms');
+  const [resumePayment, setResumePayment] = useState<NowPaymentsPayment | null>(null);
+  const [postPaymentBanner, setPostPaymentBanner] = useState<string | null>(null);
+
   const navigateToPage = useCallback((page: PageView) => {
+    if (page === 'terms' || page === 'privacy' || page === 'risk' || page === 'cookies') {
+      setLegalInitialTab(page);
+    }
     setCurrentPage(page);
+    setIsProfileMenuOpen(false);
     if (typeof window !== 'undefined' && window.history?.pushState) {
       if (page === 'results' && window.location.pathname !== '/results') {
         window.history.pushState({ page: 'results' }, '', '/results');
-      } else if (page !== 'results' && window.location.pathname === '/results') {
+      } else if (page === 'install' && window.location.pathname !== '/install') {
+        window.history.pushState({ page: 'install' }, '', '/install');
+      } else if (page === 'billing' && window.location.pathname !== '/billing') {
+        window.history.pushState({ page: 'billing' }, '', '/billing');
+      } else if (page === 'history' && window.location.pathname !== '/history') {
+        window.history.pushState({ page: 'history' }, '', '/history');
+      } else if (
+        page !== 'results' &&
+        page !== 'install' &&
+        page !== 'billing' &&
+        page !== 'history' &&
+        (window.location.pathname === '/results' ||
+          window.location.pathname === '/install' ||
+          window.location.pathname === '/billing' ||
+          window.location.pathname === '/history')
+      ) {
         window.history.pushState({ page }, '', '/');
       }
     }
   }, []);
 
-  // Keep browser URL synced when leaving /results via any nav control
+  const openRefundPolicy = useCallback(() => {
+    setLegalInitialTab('refund');
+    navigateToPage('terms');
+  }, [navigateToPage]);
+
+  // Keep browser URL synced when leaving /results, /install, /billing, or /history via any nav control
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
       currentPage !== 'results' &&
-      window.location.pathname === '/results' &&
+      currentPage !== 'install' &&
+      currentPage !== 'billing' &&
+      currentPage !== 'history' &&
+      (window.location.pathname === '/results' ||
+        window.location.pathname === '/install' ||
+        window.location.pathname === '/billing' ||
+        window.location.pathname === '/history') &&
       window.history?.replaceState
     ) {
       window.history.replaceState({ page: currentPage }, '', '/');
     }
   }, [currentPage]);
 
-  // Check secret URL param ?view=admin, ?view=pricing, ?view=results, /results path, or ?view=reset-password
+  // Check URL paths (/results, /install, /billing, /history) or ?view=admin/pricing/billing/results/install/history/reset-password
   useEffect(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -182,6 +296,12 @@ export default function App() {
       const hash = window.location.hash || '';
       if (pathname === '/results' || viewParam === 'results') {
         setCurrentPage('results');
+      } else if (pathname === '/install' || viewParam === 'install') {
+        setCurrentPage('install');
+      } else if (pathname === '/billing' || viewParam === 'billing') {
+        setCurrentPage('billing');
+      } else if (pathname === '/history' || viewParam === 'history') {
+        setCurrentPage('history');
       } else if (viewParam === 'admin') {
         setCurrentPage('admin');
       } else if (viewParam === 'pricing') {
@@ -195,8 +315,18 @@ export default function App() {
         const curView = curParams.get('view');
         if (window.location.pathname === '/results' || curView === 'results') {
           setCurrentPage('results');
+        } else if (window.location.pathname === '/install' || curView === 'install') {
+          setCurrentPage('install');
+        } else if (window.location.pathname === '/billing' || curView === 'billing') {
+          setCurrentPage('billing');
+        } else if (window.location.pathname === '/history' || curView === 'history') {
+          setCurrentPage('history');
         } else {
-          setCurrentPage((prev) => (prev === 'results' ? 'landing' : prev));
+          setCurrentPage((prev) =>
+            prev === 'results' || prev === 'install' || prev === 'billing' || prev === 'history'
+              ? 'landing'
+              : prev
+          );
         }
       };
       window.addEventListener('popstate', handlePopState);
@@ -224,6 +354,8 @@ export default function App() {
   // Dynamic Branding & Platform Settings
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(getSiteSettings());
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(false);
+  const [creditCosts, setCreditCosts] = useState<CreditCostsConfig>(DEFAULT_CREDIT_COSTS);
+  const [scannerLimits, setScannerLimits] = useState<ScannerLimitsConfig>(DEFAULT_SCANNER_LIMITS);
 
   // Trading engine states
   const [activeAsset, setActiveAsset] = useState<AssetConfig>(() => getDefaultActiveAsset());
@@ -623,29 +755,44 @@ export default function App() {
     return () => window.removeEventListener('pulsetrade_settings_changed', handleSettingsChange as EventListener);
   }, []);
 
+  // Synchronize remote credit costs & scanner tier rules
+  useEffect(() => {
+    fetchRemoteCreditCostsAndLimits()
+      .then((rules) => {
+        setCreditCosts(rules.creditCosts);
+        setScannerLimits(rules.scannerLimits);
+      })
+      .catch(() => {});
+
+    const handleProductRulesChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ creditCosts?: CreditCostsConfig; scannerLimits?: ScannerLimitsConfig }>)?.detail;
+      if (detail?.creditCosts) setCreditCosts(detail.creditCosts);
+      if (detail?.scannerLimits) setScannerLimits(detail.scannerLimits);
+    };
+    window.addEventListener('pulsetrade_product_rules_changed', handleProductRulesChanged);
+    return () => window.removeEventListener('pulsetrade_product_rules_changed', handleProductRulesChanged);
+  }, []);
+
   // Handle credit deduction per signal in database
   const handleDeductCredit = async (): Promise<boolean> => {
-    if (isVIP || (user && user.is_vip)) return true;
+    if (!user) {
+      setAuthModalMode('login');
+      return false;
+    }
+    if (isVIP || user.is_vip) return true;
     if (credits <= 0) {
       setCurrentPage('pricing');
       return false;
     }
 
-    if (user) {
-      const res = await deductCreditWithSupabase(user);
-      if (res.success) {
-        setCredits(res.credits);
-        setUser({ ...user, credits: res.credits });
-        return true;
-      } else {
-        setCurrentPage('pricing');
-        return false;
-      }
+    const res = await deductCreditWithSupabase(user);
+    if (res.success) {
+      setCredits(res.credits);
+      setUser({ ...user, credits: res.credits });
+      return true;
     }
-
-    // Guest trader deduction
-    setCredits((c) => Math.max(0, c - 1));
-    return true;
+    setCurrentPage('pricing');
+    return false;
   };
 
   const handleLogOutcome = (outcome: 'WIN' | 'LOSS', _signal: SignalData) => {
@@ -656,31 +803,6 @@ export default function App() {
       const winRate = total > 0 ? parseFloat(((wins / total) * 100).toFixed(1)) : null;
       return { total, wins, losses, winRate };
     });
-  };
-
-  const handleCreditsPurchased = (added: number) => {
-    setCredits((prev) => prev + added);
-    if (user) {
-      setUser({ ...user, credits: user.credits + added });
-    }
-    setCurrentPage('cockpit');
-  };
-
-  const handleVipPurchased = () => {
-    setIsVIP(true);
-    if (user) {
-      const expiry = new Date();
-      expiry.setDate(expiry.getDate() + 30);
-      setUser({
-        ...user,
-        is_vip: true,
-        vip_days_left: 30,
-        vip_hours_left: 0,
-        vip_seconds_left: 30 * 86400,
-        vip_expires_at: expiry.toISOString(),
-      });
-    }
-    setCurrentPage('cockpit');
   };
 
   const handleUserUpdated = (updatedUser: UserProfile | null) => {
@@ -725,237 +847,342 @@ export default function App() {
         <MarketRadar />
       </ErrorBoundary>
 
-      {/* Global Navigation Header (Safe-Area Aware) */}
-      <header className="sticky top-0 z-40 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80 px-3.5 sm:px-6 py-3 pt-[max(env(safe-area-inset-top,0px),12px)]">
-        <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-          {/* Logo & Brand Identity */}
-          <div
-            onClick={() => setCurrentPage('landing')}
-            className="flex items-center gap-2.5 cursor-pointer select-none group"
-          >
-            {siteSettings.logoUrl ? (
-              <div className="w-9 h-9 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center overflow-hidden p-1 shadow-lg shadow-emerald-500/10 group-hover:scale-105 transition">
-                <img
-                  src={siteSettings.logoUrl}
-                  alt={siteSettings.siteName}
-                  className="max-h-full max-w-full object-contain"
-                />
-              </div>
-            ) : (
-              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-emerald-500/20 group-hover:scale-105 transition">
-                {siteSettings.logoIcon === 'activity' ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-                  </svg>
-                ) : siteSettings.logoIcon === 'shield' ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
-                  </svg>
-                ) : siteSettings.logoIcon === 'trending' ? (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M7 12l3-3 3 3 4-4M8 21l4-4 4 4M3 4h18M4 4h16v12a1 1 0 01-1 1H5a1 1 0 01-1-1V4z" />
-                  </svg>
-                ) : (
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      {/* Compact Mobile-First Header: Logo, Asset Picker, Status Pill, Desktop Top Nav, Profile Menu */}
+      <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-slate-800/80 px-3 sm:px-6 py-2 pt-[max(env(safe-area-inset-top,0px),8px)]">
+        <div className="max-w-6xl mx-auto flex items-center justify-between gap-2">
+          {/* Left: Logo + Header Asset Picker Trigger */}
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigateToPage('landing')}
+              className="flex items-center gap-2 min-h-[44px] pr-1 rounded-xl text-left cursor-pointer select-none group shrink-0"
+              title={`${siteSettings.siteName} Overview`}
+            >
+              {siteSettings.logoUrl ? (
+                <div className="w-8 h-8 rounded-xl bg-slate-900 border border-slate-700 flex items-center justify-center overflow-hidden p-1 shadow-sm">
+                  <img
+                    src={siteSettings.logoUrl}
+                    alt={siteSettings.siteName}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+              ) : (
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-slate-950 font-black shadow-sm">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
                   </svg>
-                )}
-              </div>
-            )}
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-black text-sm sm:text-base font-mono tracking-wider text-white">
-                  {siteSettings.siteName}
-                </span>
-                {siteSettings.badgeText && (
-                  <span className="text-[9px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.2 rounded font-bold hidden sm:inline">
-                    {siteSettings.badgeText}
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1.5 text-[10px] font-mono text-slate-400">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                <span>{onlineUsers} Active Trader{onlineUsers === 1 ? '' : 's'} Online</span>
-              </div>
-            </div>
+                </div>
+              )}
+              <span className="font-black text-sm sm:text-base font-mono tracking-wider text-white hidden sm:inline">
+                {siteSettings.siteName}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="header-asset-picker-btn"
+              onClick={() => setIsHeaderAssetPickerOpen(true)}
+              className="min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-white text-xs sm:text-sm font-mono font-bold flex items-center gap-1.5 transition cursor-pointer min-w-0 max-w-[145px] sm:max-w-[190px]"
+              title="Switch market asset"
+            >
+              <span className="truncate">{activeAsset.name}</span>
+              <svg className="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
           </div>
 
-          {/* Desktop Navigation Links */}
-          <nav className="hidden lg:flex items-center gap-1 font-mono text-xs">
-            <button
-              type="button"
-              onClick={() => setCurrentPage('landing')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                currentPage === 'landing' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Overview
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage('cockpit')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                currentPage === 'cockpit' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Trading Cockpit
-            </button>
+          {/* Center (Desktop >= 768px): 5-item Top Navigation */}
+          <nav
+            aria-label="Desktop Navigation"
+            data-testid="desktop-top-nav"
+            className="hidden md:flex items-center gap-1 font-mono text-sm"
+          >
+            {COCKPIT_NAV_ITEMS.map((item) => {
+              const isActive = currentPage === 'cockpit' && cockpitTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`cockpit-tab-${item.id}`}
+                  onClick={() => {
+                    handleCockpitTabChange(item.id);
+                    navigateToPage('cockpit');
+                  }}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-sm font-bold transition cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                      : 'text-slate-300 hover:text-white hover:bg-slate-900 border border-transparent'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right: Compact Status Pill + Top-Right Profile Menu */}
+          <div data-tour="credits-control" className="flex items-center gap-2 font-mono shrink-0 relative" ref={profileMenuRef}>
+            {/* Feed Status Pill */}
             <button
               type="button"
               onClick={() => {
-                setSelectedArticle(null);
-                setCurrentPage('blog');
+                handleCockpitTabChange('briefing');
+                navigateToPage('cockpit');
               }}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                currentPage === 'blog' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
+              data-testid="header-status-pill"
+              className={`min-h-[44px] px-2.5 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer ${
+                isFeedActive
+                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                  : feedHealthStatus === 'MARKET_CLOSED'
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                  : feedHealthStatus === 'IDLE'
+                  ? 'bg-slate-900 border-slate-700 text-slate-300'
+                  : 'bg-rose-500/15 border-rose-500/40 text-rose-300'
               }`}
+              title={`Feed status: ${feedHealthStatus}`}
             >
-              Blog &amp; SEO
+              <span
+                className={`w-2 h-2 rounded-full shrink-0 ${
+                  isFeedActive
+                    ? 'bg-emerald-400 animate-pulse'
+                    : feedHealthStatus === 'MARKET_CLOSED'
+                    ? 'bg-amber-400'
+                    : feedHealthStatus === 'IDLE'
+                    ? 'bg-slate-400'
+                    : 'bg-rose-500'
+                }`}
+              />
+              <span>
+                {isFeedActive
+                  ? 'LIVE'
+                  : feedHealthStatus === 'MARKET_CLOSED'
+                  ? 'CLOSED'
+                  : feedHealthStatus === 'IDLE'
+                  ? 'IDLE'
+                  : 'SYNC'}
+              </span>
             </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage('about')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                currentPage === 'about' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              About &amp; Science
-            </button>
-            <button
-              type="button"
-              onClick={() => setCurrentPage('performance')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                currentPage === 'performance' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              Performance
-            </button>
-            <button
-              type="button"
-              data-tour="pricing-btn"
-              onClick={() => setCurrentPage('pricing')}
-              className={`px-3 py-1.5 rounded-lg transition ${
-                currentPage === 'pricing' ? 'bg-slate-800 text-white font-bold' : 'text-slate-400 hover:text-white'
-              }`}
-            >
-              VIP &amp; Pricing
-            </button>
-          </nav>
 
-          {/* User Auth & Actions Controls */}
-          {/* User Auth & Actions Controls */}
-          <div data-tour="credits-control" className="flex items-center gap-2 font-mono shrink-0">
-            {/* External Partner Broker CTAs (Desktop only) */}
-            {brokersSettings.brokers.deriv.enabled && (
-              <a
-                href={resolveBrokerDestinationUrl('deriv', brokersSettings.brokers.deriv.referralUrl)}
-                target={brokersSettings.brokers.deriv.openInNewTab ? '_blank' : '_self'}
-                rel="noopener noreferrer"
-                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 hover:from-rose-400 hover:to-red-500 text-white font-black text-xs transition shadow-md shadow-rose-500/20"
-                title={brokersSettings.brokers.deriv.label || 'Open Deriv'}
+            {/* Profile Menu Trigger */}
+            <button
+              type="button"
+              data-testid="profile-menu-trigger"
+              aria-haspopup="menu"
+              aria-expanded={isProfileMenuOpen}
+              onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+              className="min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-white text-xs sm:text-sm font-bold inline-flex items-center gap-2 transition cursor-pointer"
+              title="Account, Pricing, Results, Install & Settings"
+            >
+              <svg className="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
+              </svg>
+              <span className="max-w-[78px] truncate">
+                {user ? user.username : 'Account'}
+              </span>
+              <svg className="w-3.5 h-3.5 text-slate-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+
+            {/* Top-Right Profile Menu Dropdown (Account, Pricing, Results, Install, Admin + secondary links) */}
+            {isProfileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Profile Menu"
+                data-testid="profile-menu-dropdown"
+                className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-24px)] rounded-2xl bg-slate-900 border border-slate-700/90 shadow-2xl p-2 z-50 space-y-1 font-sans text-sm"
               >
-                <span>⚡</span>
-                <span>{brokersSettings.brokers.deriv.label || 'Open Deriv'}</span>
-                <span className="text-[10px]">↗</span>
-              </a>
-            )}
-
-            {brokersSettings.brokers.expertOption.enabled && (
-              <a
-                href={resolveBrokerDestinationUrl('expert_option', brokersSettings.brokers.expertOption.referralUrl)}
-                target={brokersSettings.brokers.expertOption.openInNewTab ? '_blank' : '_self'}
-                rel="noopener noreferrer"
-                className="hidden lg:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-400 hover:to-indigo-500 text-white font-black text-xs transition shadow-md shadow-blue-500/20"
-                title={brokersSettings.brokers.expertOption.label || 'Open ExpertOption'}
-              >
-                <span>⚡</span>
-                <span>{brokersSettings.brokers.expertOption.label || 'Open ExpertOption'}</span>
-                <span className="text-[10px]">↗</span>
-              </a>
-            )}
-
-            {/* PWA In-App Install Button (Desktop/Tablet) */}
-            <div className="hidden sm:block">
-              <ErrorBoundary variant="panel" panelName="Install App">
-                <PWAInstallButton />
-              </ErrorBoundary>
-            </div>
-
-            {/* Interactive Guided Tour (Desktop/Tablet; lives under More on mobile) */}
-            <button
-              type="button"
-              data-tour="help-btn"
-              onClick={() => setIsTutorialOpen(true)}
-              className="hidden sm:flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700/80 hover:border-slate-600 text-slate-300 hover:text-white text-xs font-mono transition"
-              title="Interactive Step-by-Step Guided Tour"
-            >
-              <span>💡</span>
-              <span>Tour</span>
-            </button>
-
-            {user ? (
-              <div className="flex items-center gap-2">
-                {/* Admin Portal Button - Strictly visible ONLY to Master Admin */}
-                {user.role === 'ADMIN' && (
+                {/* Account Status & Sign In / Manage */}
+                <div className="px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-white truncate">
+                      {user ? user.username : 'Guest session'}
+                    </span>
+                    <span
+                      data-tour="credits-badge"
+                      className={`text-xs font-mono font-bold px-2 py-0.5 rounded-lg border ${
+                        user?.is_vip || isVIP
+                          ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                          : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                      }`}
+                    >
+                      {user?.is_vip || isVIP ? `★ VIP ${user?.vip_days_left ?? 30}d` : `${credits} CR`}
+                    </span>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setCurrentPage('admin')}
-                    className={`flex items-center gap-1 px-2 py-1 rounded-xl font-bold text-xs transition shadow-sm ${
-                      currentPage === 'admin'
-                        ? 'bg-amber-400 text-slate-950 shadow-amber-500/20'
-                        : 'bg-amber-500/20 border border-amber-500/50 text-amber-300 hover:bg-amber-500/30'
-                    }`}
-                    title="Master Admin Dashboard"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsProfileMenuOpen(false);
+                      setAuthModalMode(user ? 'profile' : 'login');
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white text-sm font-semibold text-left transition cursor-pointer"
                   >
-                    <span>👑</span>
-                    <span className="hidden sm:inline">Admin</span>
+                    {user ? 'Account & Profile' : 'Sign In / Create Account'}
                   </button>
-                )}
+                </div>
 
-                {/* VIP 30-Day Protected Status or Credits Remaining */}
-                {user.is_vip ? (
-                  <button
-                    type="button"
-                    data-tour="credits-badge"
-                    onClick={() => setAuthModalMode('profile')}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-300 text-xs font-bold shadow-md shadow-amber-950/40 hover:bg-amber-500/30 transition min-h-[34px]"
-                    title={`Strict 30-Day Window: ${user.vip_days_left}d ${user.vip_hours_left}h remaining`}
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
-                    <span>★ VIP {user.vip_days_left}d</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    data-tour="credits-badge"
-                    onClick={() => setCurrentPage('pricing')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 border border-emerald-500/40 text-emerald-400 text-xs font-bold hover:bg-slate-850 transition shadow-sm min-h-[34px]"
-                    title="Available Trading Credits — Tap to top-up"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                    <span>{credits} Credits</span>
-                    <span className="text-[10px] text-emerald-500 font-black">+</span>
-                  </button>
-                )}
-              </div>
-            ) : (
-              /* Logged-OUT header: Show ONLY Logo + Log In (No Get Started in top bar) */
-              <div className="flex items-center gap-2">
+                {/* Primary Profile Menu Routes: Pricing, Credits & billing, Results, Install, Admin */}
                 <button
                   type="button"
-                  onClick={() => setAuthModalMode('login')}
-                  className="px-3.5 py-1.5 text-xs text-slate-200 hover:text-white font-bold transition rounded-xl bg-slate-900 border border-slate-700/80 hover:border-slate-600 min-h-[34px] cursor-pointer"
+                  role="menuitem"
+                  data-tour="pricing-btn"
+                  onClick={() => navigateToPage('pricing')}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-left font-semibold transition cursor-pointer flex items-center justify-between ${
+                    currentPage === 'pricing'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-200 hover:bg-slate-800'
+                  }`}
                 >
-                  Log In
+                  <span>Pricing</span>
+                  <span className="text-xs font-mono text-emerald-400">VIP &amp; Credits</span>
                 </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => navigateToPage('billing')}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-left font-semibold transition cursor-pointer flex items-center justify-between ${
+                    currentPage === 'billing'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <span>Credits &amp; billing</span>
+                  <span className="text-xs font-mono text-slate-400">/billing</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => navigateToPage('results')}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-left font-semibold transition cursor-pointer flex items-center justify-between ${
+                    currentPage === 'results'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <span>Results</span>
+                  <span className="text-xs font-mono text-slate-400">/results</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => navigateToPage('install')}
+                  className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-left font-semibold transition cursor-pointer flex items-center justify-between ${
+                    currentPage === 'install'
+                      ? 'bg-emerald-500/20 text-emerald-300'
+                      : 'text-slate-200 hover:bg-slate-800'
+                  }`}
+                >
+                  <span>Install</span>
+                  <span className="text-xs font-mono text-slate-400">/install</span>
+                </button>
+
+                {user?.role === 'ADMIN' && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => navigateToPage('admin')}
+                    className={`w-full min-h-[44px] px-3 py-2 rounded-xl text-left font-bold transition cursor-pointer flex items-center justify-between ${
+                      currentPage === 'admin'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                    }`}
+                  >
+                    <span>Admin</span>
+                    <span className="text-xs font-mono">Portal</span>
+                  </button>
+                )}
+
+                <div className="border-t border-slate-800 pt-1.5 space-y-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsProfileMenuOpen(false);
+                      setIsVipRadarOpen(true);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left text-slate-300 hover:text-white hover:bg-slate-800 text-sm transition cursor-pointer"
+                  >
+                    Market Radar
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    data-tour="help-btn"
+                    onClick={() => {
+                      setIsProfileMenuOpen(false);
+                      setIsTutorialOpen(true);
+                    }}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left text-slate-300 hover:text-white hover:bg-slate-800 text-sm transition cursor-pointer"
+                  >
+                    Guided App Tour
+                  </button>
+
+                  <div className="grid grid-cols-2 gap-1 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('landing')}
+                      className="min-h-[44px] px-2.5 py-2 rounded-xl text-left text-sm text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                    >
+                      Overview
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedArticle(null);
+                        navigateToPage('blog');
+                      }}
+                      className="min-h-[44px] px-2.5 py-2 rounded-xl text-left text-sm text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                    >
+                      Blog
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('about')}
+                      className="min-h-[44px] px-2.5 py-2 rounded-xl text-left text-sm text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                    >
+                      Methodology
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('performance')}
+                      className="min-h-[44px] px-2.5 py-2 rounded-xl text-left text-sm text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
+                    >
+                      Performance
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('history')}
+                      className={`min-h-[44px] col-span-2 px-2.5 py-2 rounded-xl text-left text-sm font-semibold transition cursor-pointer flex items-center justify-between ${
+                        currentPage === 'history'
+                          ? 'bg-emerald-500/20 text-emerald-300'
+                          : 'text-cyan-300 hover:text-white hover:bg-slate-800'
+                      }`}
+                    >
+                      <span>My history</span>
+                      <span className="text-xs font-mono text-slate-400">/history</span>
+                    </button>
+                  </div>
+
+                  <div className="px-1 pt-1">
+                    <PWAInstallButton className="w-full justify-center" />
+                  </div>
+                </div>
               </div>
             )}
           </div>
         </div>
       </header>
 
-      {/* Main Responsive View Container: full-bleed on mobile (360-430px) with bottom nav clearance */}
-      <main className="flex-1 w-full max-w-none md:max-w-6xl mx-0 md:mx-auto px-2.5 sm:px-4 py-2 sm:py-4 pb-28 md:pb-6 overflow-visible">
+      {/* Non-intrusive 30-day Dismissible Install Banner */}
+      <InstallBanner onOpenInstallPage={() => navigateToPage('install')} />
+
+      {/* Main Responsive View Container */}
+      <main className="flex-1 w-full max-w-none md:max-w-6xl mx-0 md:mx-auto px-3 sm:px-4 py-2.5 sm:py-4 pb-28 md:pb-8 overflow-x-hidden">
         {isDebugMode && (
           <div className="mb-4">
             <ErrorBoundary variant="panel" panelName="Debug Diagnostics">
@@ -993,31 +1220,22 @@ export default function App() {
               ? 'bg-amber-500/20 text-amber-200 border-amber-500/50 hover:bg-amber-500/30'
               : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30';
 
-          const cockpitTabs: Array<{ id: CockpitTab; label: string }> = [
-            { id: 'briefing', label: 'Market Briefing' },
-            { id: 'scanner', label: 'Setup Scanner (experimental)' },
-            { id: 'risk', label: 'Risk Toolkit' },
-            { id: 'journal', label: 'Journal' },
-            { id: 'learn', label: 'Learn' },
-          ];
-
           return (
-            <div className="max-w-xl mx-auto space-y-3.5 animate-in fade-in duration-200">
+            <div className="max-w-2xl mx-auto space-y-3.5 animate-in fade-in duration-200">
+              {/* Post-payment, VIP expiry, and low-credit banners */}
+              <BillingNudgeBanner
+                user={user}
+                credits={credits}
+                postPaymentBanner={postPaymentBanner}
+                onDismissPostPayment={() => setPostPaymentBanner(null)}
+                onOpenPricing={() => navigateToPage('pricing')}
+              />
+
               {/* Quick Context Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl px-4 py-2.5 font-mono text-xs">
-                <div className="flex items-center gap-2 text-slate-300">
-                  <span className={`w-2 h-2 rounded-full ${isFeedActive ? 'bg-emerald-400 animate-pulse' : feedHealthStatus === 'MARKET_CLOSED' ? 'bg-amber-400' : feedHealthStatus === 'IDLE' ? 'bg-slate-400' : 'bg-rose-500 animate-ping'}`} />
-                  <span className="font-bold text-white">Trading Cockpit</span>
-                  <span className={`text-[10px] px-2 py-0.5 rounded-md font-mono font-bold ${
-                    isFeedActive
-                      ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                      : feedHealthStatus === 'MARKET_CLOSED'
-                      ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                      : feedHealthStatus === 'IDLE'
-                      ? 'bg-slate-800 text-slate-300 border border-slate-700'
-                      : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
-                  }`}>
-                    {isFeedActive ? 'LIVE' : feedHealthStatus === 'MARKET_CLOSED' ? 'WEEKEND CLOSED' : feedHealthStatus === 'IDLE' ? 'Idle — pick an asset' : feedHealthStatus}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-900 border border-slate-800 rounded-2xl px-3.5 py-2 font-mono text-xs sm:text-sm">
+                <div className="flex flex-wrap items-center gap-2 text-slate-300">
+                  <span className="font-bold text-white">
+                    {COCKPIT_NAV_ITEMS.find((t) => t.id === cockpitTab)?.fullLabel || 'Market Briefing'}
                   </span>
                   <button
                     type="button"
@@ -1029,54 +1247,25 @@ export default function App() {
                       el?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
                     }}
                     title="Tap to toggle trading conditions details"
-                    className={`text-[10px] px-2 py-0.5 rounded-full font-mono font-black border cursor-pointer transition ${pillTone}`}
+                    className={`min-h-[44px] sm:min-h-[36px] text-xs px-2.5 py-1 rounded-full font-mono font-black border cursor-pointer transition ${pillTone}`}
                   >
                     {resolvedConditions.level}
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-slate-400">Balance:</span>
                   <span className="font-black text-emerald-400 font-mono">
                     {isVIP || user?.is_vip ? 'UNLIMITED' : `${credits} CR`}
                   </span>
                   {!isVIP && !user?.is_vip && (
                     <button
                       type="button"
-                      onClick={() => setCurrentPage('pricing')}
-                      className="text-[10px] bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-1.5 py-0.5 rounded font-bold hover:bg-emerald-500/30"
+                      onClick={() => navigateToPage('pricing')}
+                      className="min-h-[44px] sm:min-h-[36px] text-xs bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-xl font-bold hover:bg-emerald-500/30 cursor-pointer"
                     >
                       + Top-Up
                     </button>
                   )}
                 </div>
-              </div>
-
-              {/* Cockpit Tab Bar */}
-              <div
-                role="tablist"
-                aria-label="Cockpit Sections"
-                className="flex items-center gap-1.5 overflow-x-auto pb-1 font-mono text-xs"
-              >
-                {cockpitTabs.map((tab) => {
-                  const isActive = cockpitTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      data-testid={`cockpit-tab-${tab.id}`}
-                      onClick={() => handleCockpitTabChange(tab.id)}
-                      className={`whitespace-nowrap shrink-0 px-3 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                        isActive
-                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
-                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
               </div>
 
               {/* Full-Width Trading Conditions Gate Banner at Top of Cockpit */}
@@ -1131,7 +1320,7 @@ export default function App() {
               {/* TAB 2: SETUP SCANNER (EXPERIMENTAL) */}
               {cockpitTab === 'scanner' && (
                 <ErrorBoundary variant="panel" panelName="Setup Scanner" resetKey={`scanner:${activeAsset.symbol}`}>
-                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs font-mono">
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-950/20 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                     <div className="text-amber-200">
                       <span className="font-bold">Experimental Setup Scanner:</span> technical
                       pattern scan only, not a predictive guarantee.
@@ -1139,7 +1328,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => navigateToPage('results')}
-                      className="shrink-0 whitespace-nowrap text-emerald-300 hover:underline font-bold cursor-pointer"
+                      className="min-h-[44px] sm:min-h-0 flex items-center text-emerald-300 hover:underline font-bold cursor-pointer"
                     >
                       What our tests found (/results) &rarr;
                     </button>
@@ -1166,6 +1355,15 @@ export default function App() {
                     onConditionsChange={setCockpitConditions}
                     onNavigateToResults={() => navigateToPage('results')}
                     journalEntries={journalEntries}
+                    creditCosts={creditCosts}
+                    scannerLimits={scannerLimits}
+                    onCreditsSync={(next) => {
+                      setCredits(next);
+                      setUser((prev) => (prev ? { ...prev, credits: next } : prev));
+                    }}
+                    onOpenPricing={() => navigateToPage('pricing')}
+                    onOpenBilling={() => navigateToPage('billing')}
+                    onOpenMyHistory={() => navigateToPage('history')}
                   />
 
                   <RiskAdvisor />
@@ -1225,21 +1423,21 @@ export default function App() {
                             setSelectedArticle(null);
                             navigateToPage('blog');
                           }}
-                          className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-[44px] py-2 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
                         >
                           Research Blog
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateToPage('about')}
-                          className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-[44px] py-2 px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 font-bold hover:bg-slate-800 transition cursor-pointer"
                         >
                           About &amp; Methodology
                         </button>
                         <button
                           type="button"
                           onClick={() => navigateToPage('results')}
-                          className="py-1.5 px-3 rounded-xl bg-slate-950 border border-slate-700 text-emerald-300 font-bold hover:bg-slate-800 transition cursor-pointer"
+                          className="min-h-[44px] py-2 px-3 rounded-xl bg-slate-950 border border-slate-700 text-emerald-300 font-bold hover:bg-slate-800 transition cursor-pointer"
                         >
                           View /results
                         </button>
@@ -1272,11 +1470,31 @@ export default function App() {
 
         {/* VIEW 5: MEASURED PERFORMANCE & STATISTICAL AUDIT */}
         {currentPage === 'performance' && (
-          <PerformancePage
-            onLaunchCockpit={() => navigateToPage('cockpit')}
-            onNavigateToResults={() => navigateToPage('results')}
-            onGetStarted={() => setAuthModalMode('register')}
-          />
+          <ErrorBoundary variant="panel" panelName="Public Performance Ledger" resetKey={currentPage}>
+            <PerformancePage
+              onLaunchCockpit={() => navigateToPage('cockpit')}
+              onNavigateToResults={() => navigateToPage('results')}
+              onOpenMyHistory={() => navigateToPage('history')}
+              onGetStarted={() => setAuthModalMode('register')}
+            />
+          </ErrorBoundary>
+        )}
+
+        {/* VIEW 5A: /history (User's server-settled signal ledger + VIP CSV export) */}
+        {currentPage === 'history' && (
+          <ErrorBoundary variant="panel" panelName="My Signal History" resetKey={`${currentPage}:${user?.id ?? 'guest'}`}>
+            <MyHistoryPage
+              user={user}
+              isVIP={isVIP || Boolean(user?.is_vip)}
+              onOpenAuth={(mode) => setAuthModalMode(mode)}
+              onOpenPricing={() => navigateToPage('pricing')}
+              onOpenCockpit={() => {
+                handleCockpitTabChange('scanner');
+                navigateToPage('cockpit');
+              }}
+              onOpenPerformance={() => navigateToPage('performance')}
+            />
+          </ErrorBoundary>
         )}
 
         {/* VIEW 5B: /results (Stage P2 Historical Backtest & Research Results) */}
@@ -1291,23 +1509,77 @@ export default function App() {
           />
         )}
 
-        {/* VIEW 6: LEGAL POLICIES (Terms, Privacy, Risk Disclosure, Cookies) */}
+        {/* VIEW 5C: /install (Stage F3 PWA Installation Guide) */}
+        {currentPage === 'install' && (
+          <InstallPage
+            onOpenBriefing={() => {
+              handleCockpitTabChange('briefing');
+              navigateToPage('cockpit');
+            }}
+            onBackHome={() => navigateToPage('landing')}
+          />
+        )}
+
+        {/* VIEW 6: LEGAL POLICIES (Terms, Privacy, Risk Disclosure, Cookies, Refund) */}
         {(currentPage === 'terms' || currentPage === 'privacy' || currentPage === 'risk' || currentPage === 'cookies') && (
           <LegalPages
-            initialTab={currentPage as any}
+            initialTab={legalInitialTab}
             onBack={() => setCurrentPage('landing')}
           />
         )}
 
-        {/* VIEW 7: VIP & PRICING (Crypto Checkout & 30-Day VIP Pass) */}
+        {/* VIEW 7: PRICING & CHECKOUT (Free vs Credits vs VIP + 3-Step Checkout) */}
         {currentPage === 'pricing' && (
-          <div className="max-w-xl mx-auto space-y-4 animate-in fade-in duration-200">
-            <CryptoCheckout
-              user={user}
-              onCreditsPurchased={handleCreditsPurchased}
-              onVipPurchased={handleVipPurchased}
-              onClose={() => setCurrentPage('cockpit')}
-            />
+          <div className="max-w-4xl mx-auto animate-in fade-in duration-200">
+            <ErrorBoundary variant="panel" panelName="Pricing & Checkout" resetKey={currentPage}>
+              <PricingCheckoutView
+                user={user}
+                initialResumePayment={resumePayment}
+                creditCosts={creditCosts}
+                scannerLimits={scannerLimits}
+                onClearResumePayment={() => setResumePayment(null)}
+                onPaymentComplete={async (kind, label) => {
+                  const freshUser = await getCurrentSupabaseUser();
+                  if (freshUser) {
+                    setUser(freshUser);
+                    setCredits(freshUser.credits);
+                    setIsVIP(Boolean(freshUser.is_vip));
+                  }
+                  setResumePayment(null);
+                  setPostPaymentBanner(
+                    kind === 'vip'
+                      ? `${label} active — all assets and VIP exports unlocked.`
+                      : `${label} applied to your balance.`
+                  );
+                  navigateToPage('cockpit');
+                }}
+                onOpenAuth={(mode) => setAuthModalMode(mode)}
+                onOpenBilling={() => navigateToPage('billing')}
+                onOpenRefundPolicy={openRefundPolicy}
+                onBackToCockpit={() => navigateToPage('cockpit')}
+              />
+            </ErrorBoundary>
+          </div>
+        )}
+
+        {/* VIEW 7B: CREDITS & BILLING HISTORY */}
+        {currentPage === 'billing' && (
+          <div className="max-w-4xl mx-auto animate-in fade-in duration-200">
+            <ErrorBoundary variant="panel" panelName="Credits & Billing" resetKey={currentPage}>
+              <BillingPage
+                user={user}
+                siteSettings={siteSettings}
+                onOpenAuth={(mode) => setAuthModalMode(mode)}
+                onOpenPricing={() => navigateToPage('pricing')}
+                onResumePayment={(payment) => {
+                  setResumePayment(payment);
+                  navigateToPage('pricing');
+                }}
+                onUserUpdated={handleUserUpdated}
+                onOpenRefundPolicy={openRefundPolicy}
+                onBackToCockpit={() => navigateToPage('cockpit')}
+              />
+            </ErrorBoundary>
           </div>
         )}
 
@@ -1355,6 +1627,38 @@ export default function App() {
         </ErrorBoundary>
       )}
 
+      {/* Global Header Asset Picker Modal */}
+      {isHeaderAssetPickerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Select Asset"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-3 sm:p-4"
+        >
+          <div
+            className="fixed inset-0"
+            onClick={() => setIsHeaderAssetPickerOpen(false)}
+          />
+          <div className="relative w-full max-w-lg z-10">
+            <ErrorBoundary
+              variant="panel"
+              panelName="Asset Picker"
+              onClose={() => setIsHeaderAssetPickerOpen(false)}
+            >
+              <AssetPicker
+                activeAsset={activeAsset}
+                user={user}
+                onSelectAsset={(asset) => {
+                  setActiveAsset(asset);
+                  setIsHeaderAssetPickerOpen(false);
+                }}
+                onClose={() => setIsHeaderAssetPickerOpen(false)}
+              />
+            </ErrorBoundary>
+          </div>
+        </div>
+      )}
+
       {/* Market Radar Conditions Ranking Modal */}
       {isVipRadarOpen && (
         <ErrorBoundary
@@ -1383,7 +1687,7 @@ export default function App() {
       )}
 
       {/* Global Footer */}
-      <footer className="border-t border-slate-900 bg-slate-950/80 px-4 py-6 font-mono text-xs text-slate-400">
+      <footer className="border-t border-slate-900 bg-slate-950/80 px-4 pt-6 pb-28 md:py-6 font-mono text-xs text-slate-400">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="space-y-1 text-center sm:text-left">
             <div className="flex items-center justify-center sm:justify-start gap-2">
@@ -1443,9 +1747,20 @@ export default function App() {
               What our tests found
             </a>
             <span>•</span>
+            <a
+              href="/install"
+              onClick={(e) => {
+                e.preventDefault();
+                navigateToPage('install');
+              }}
+              className="hover:text-emerald-300 font-bold transition text-emerald-300/90"
+            >
+              Install App
+            </a>
+            <span>•</span>
             <button
               type="button"
-              onClick={() => setCurrentPage('pricing')}
+              onClick={() => navigateToPage('pricing')}
               className="hover:text-white transition"
             >
               VIP Access
@@ -1453,7 +1768,7 @@ export default function App() {
             <span>•</span>
             <button
               type="button"
-              onClick={() => setCurrentPage('terms')}
+              onClick={() => navigateToPage('terms')}
               className="hover:text-white transition"
             >
               Terms
@@ -1461,7 +1776,7 @@ export default function App() {
             <span>•</span>
             <button
               type="button"
-              onClick={() => setCurrentPage('privacy')}
+              onClick={() => navigateToPage('privacy')}
               className="hover:text-white transition"
             >
               Privacy
@@ -1469,7 +1784,7 @@ export default function App() {
             <span>•</span>
             <button
               type="button"
-              onClick={() => setCurrentPage('risk')}
+              onClick={() => navigateToPage('risk')}
               className="hover:text-rose-400 transition"
             >
               Risk Disclosure
@@ -1477,7 +1792,7 @@ export default function App() {
             <span>•</span>
             <button
               type="button"
-              onClick={() => setCurrentPage('cookies')}
+              onClick={() => navigateToPage('cookies')}
               className="hover:text-white transition"
             >
               Cookies
@@ -1487,7 +1802,7 @@ export default function App() {
                 <span>•</span>
                 <button
                   type="button"
-                  onClick={() => setCurrentPage('admin')}
+                  onClick={() => navigateToPage('admin')}
                   className="text-amber-400 hover:text-amber-300 font-bold transition flex items-center gap-1"
                 >
                   <span>👑 Admin Center</span>
@@ -1525,311 +1840,63 @@ export default function App() {
       </footer>
 
       {/* ========================================================================= */}
-      {/* MOBILE BOTTOM NAVIGATION BAR (< 768px Viewports, Safe-Area Compliant)     */}
+      {/* MOBILE BOTTOM NAVIGATION BAR (< 768px Viewports, Hides While Keyboard Open) */}
       {/* ========================================================================= */}
-      <nav
-        aria-label="Mobile Bottom Navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-slate-950/95 backdrop-blur-xl border-t border-slate-800/90 px-1 py-1 pb-[max(env(safe-area-inset-bottom,0px),8px)] flex items-center justify-around shadow-2xl select-none"
-      >
-        {/* 1. Cockpit */}
-        <button
-          type="button"
-          onClick={() => {
-            setCurrentPage('cockpit');
-            setIsMobileMoreOpen(false);
-          }}
-          className={`flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl transition active:scale-95 ${
-            currentPage === 'cockpit' && !isMobileMoreOpen
-              ? 'text-emerald-400 font-bold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
+      {!isKeyboardOpen && (
+        <nav
+          aria-label="Mobile Bottom Navigation"
+          data-testid="mobile-bottom-nav"
+          className="fixed bottom-0 left-0 right-0 z-40 md:hidden bg-slate-950/95 backdrop-blur-xl border-t border-slate-800/90 px-1 pt-1 pb-[max(env(safe-area-inset-bottom,0px),8px)] flex items-center justify-around shadow-2xl select-none"
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.2" d="M13 10V3L4 14h7v7l9-11h-7z" />
-          </svg>
-          <span className="text-xs tracking-tight mt-0.5">Cockpit</span>
-        </button>
-
-        {/* 2. Market Radar */}
-        <button
-          type="button"
-          data-tour="radar-control"
-          onClick={() => {
-            setIsVipRadarOpen(true);
-            setIsMobileMoreOpen(false);
-          }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl text-emerald-400 hover:text-emerald-300 transition active:scale-95 relative"
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M11.049 2.927c.3-.921 1.603-.921 1.902 0l1.519 4.674a1 1 0 00.95.69h4.915c.969 0 1.371 1.24.588 1.81l-3.976 2.888a1 1 0 00-.363 1.118l1.518 4.674c.3.922-.755 1.688-1.538 1.118l-3.976-2.888a1 1 0 00-1.176 0l-3.976 2.888c-.783.57-1.838-.197-1.538-1.118l1.518-4.674a1 1 0 00-.363-1.118l-3.976-2.888c-.784-.57-.38-1.81.588-1.81h4.914a1 1 0 00.951-.69l1.519-4.674z" />
-          </svg>
-          <span className="text-xs tracking-tight mt-0.5">Radar</span>
-        </button>
-
-        {/* 3. VIP & Pricing */}
-        <button
-          type="button"
-          onClick={() => {
-            setCurrentPage('pricing');
-            setIsMobileMoreOpen(false);
-          }}
-          className={`flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl transition active:scale-95 ${
-            currentPage === 'pricing' && !isMobileMoreOpen
-              ? 'text-emerald-400 font-bold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <span className="text-xs tracking-tight mt-0.5">Pricing</span>
-        </button>
-
-        {/* 4. Profile / Sign In */}
-        <button
-          type="button"
-          onClick={() => {
-            setAuthModalMode(user ? 'profile' : 'login');
-            setIsMobileMoreOpen(false);
-          }}
-          className="flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl text-slate-400 hover:text-slate-200 transition active:scale-95"
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-          </svg>
-          <span className="text-xs tracking-tight mt-0.5">{user ? 'Profile' : 'Sign In'}</span>
-        </button>
-
-        {/* 5. More / Menu */}
-        <button
-          type="button"
-          onClick={() => setIsMobileMoreOpen((prev) => !prev)}
-          className={`flex flex-col items-center justify-center flex-1 min-h-[48px] rounded-xl transition active:scale-95 ${
-            isMobileMoreOpen
-              ? 'text-emerald-400 font-bold'
-              : 'text-slate-400 hover:text-slate-200'
-          }`}
-        >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-          <span className="text-xs tracking-tight mt-0.5">More</span>
-        </button>
-      </nav>
-
-      {/* Mobile More Bottom Sheet Drawer */}
-      {isMobileMoreOpen && (
-        <ErrorBoundary
-          variant="panel"
-          panelName="Navigation Drawer"
-          resetKey={isMobileMoreOpen ? 'open' : 'closed'}
-          onClose={() => setIsMobileMoreOpen(false)}
-        >
-          <div className="fixed inset-0 z-50 md:hidden flex flex-col justify-end bg-slate-950/80 backdrop-blur-sm animate-in fade-in duration-200">
-            <div
-              className="fixed inset-0"
-              onClick={() => setIsMobileMoreOpen(false)}
-            />
-            <div className="relative bg-slate-900 border-t border-slate-800 rounded-t-3xl p-4 pb-8 space-y-3 shadow-2xl max-h-[80vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <div className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="font-bold text-white text-sm font-mono uppercase tracking-wide">
-                    Navigation &amp; Controls
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsMobileMoreOpen(false)}
-                  className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentPage('landing');
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                    currentPage === 'landing'
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <span>🏠</span>
-                  <span>Overview</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedArticle(null);
-                    setCurrentPage('blog');
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                    currentPage === 'blog'
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <span>📰</span>
-                  <span>Research Blog</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentPage('about');
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                    currentPage === 'about'
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <span>🔬</span>
-                  <span>Methodology</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentPage('performance');
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                    currentPage === 'performance'
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <span>📊</span>
-                  <span>Performance</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentPage('terms');
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className={`p-3 rounded-xl border flex items-center gap-2.5 transition ${
-                    currentPage === 'terms' || currentPage === 'privacy' || currentPage === 'risk' || currentPage === 'cookies'
-                      ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
-                  }`}
-                >
-                  <span>⚖️</span>
-                  <span>Legal &amp; Risk</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsTutorialOpen(true);
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className="p-3 rounded-xl border bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700 flex items-center gap-2.5 transition"
-                >
-                  <span>💡</span>
-                  <span>Take App Tour</span>
-                </button>
-              </div>
-
-              {/* External Partner Broker CTAs (When enabled in Admin) */}
-              {brokersSettings.brokers.deriv.enabled && (
-                <a
-                  href={resolveBrokerDestinationUrl('deriv', brokersSettings.brokers.deriv.referralUrl)}
-                  target={brokersSettings.brokers.deriv.openInNewTab ? '_blank' : '_self'}
-                  rel="noopener noreferrer"
-                  onClick={() => setIsMobileMoreOpen(false)}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-rose-500 to-red-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-rose-500/20"
-                >
-                  <span>⚡</span>
-                  <span>{brokersSettings.brokers.deriv.label || 'Open Deriv'}</span>
-                  <span>↗</span>
-                </a>
-              )}
-
-              {brokersSettings.brokers.expertOption.enabled && (
-                <a
-                  href={resolveBrokerDestinationUrl('expert_option', brokersSettings.brokers.expertOption.referralUrl)}
-                  target={brokersSettings.brokers.expertOption.openInNewTab ? '_blank' : '_self'}
-                  rel="noopener noreferrer"
-                  onClick={() => setIsMobileMoreOpen(false)}
-                  className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-black text-xs flex items-center justify-center gap-2 shadow-md shadow-blue-500/20"
-                >
-                  <span>⚡</span>
-                  <span>{brokersSettings.brokers.expertOption.label || 'Open ExpertOption'}</span>
-                  <span>↗</span>
-                </a>
-              )}
-
-              {/* Master Admin Portal button for logged-in Admin */}
-              {user?.role === 'ADMIN' && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCurrentPage('admin');
-                    setIsMobileMoreOpen(false);
-                  }}
-                  className="w-full py-3 px-4 rounded-xl bg-amber-500/20 border border-amber-500/50 text-amber-300 font-bold text-xs flex items-center justify-center gap-2 hover:bg-amber-500/30 transition"
-                >
-                  <span>👑</span>
-                  <span>Master Admin Command Center</span>
-                </button>
-              )}
-
-              {/* User Session Footer */}
-              <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-                {user ? (
-                  <>
-                    <span className="truncate max-w-[150px]">Signed in as: <strong className="text-white">{user.username}</strong></span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthModalMode('profile');
-                        setIsMobileMoreOpen(false);
-                      }}
-                      className="text-emerald-400 hover:underline font-bold"
-                    >
-                      Manage Profile &rarr;
-                    </button>
-                  </>
-                ) : (
-                  <div className="flex items-center justify-between w-full gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthModalMode('register');
-                        setIsMobileMoreOpen(false);
-                      }}
-                      className="py-2 px-3 bg-gradient-to-r from-emerald-500 to-teal-400 text-slate-950 font-black rounded-lg text-xs"
-                    >
-                      Create Free Account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthModalMode('login');
-                        setIsMobileMoreOpen(false);
-                      }}
-                      className="text-emerald-400 hover:underline font-bold text-xs"
-                    >
-                      Sign In &rarr;
-                    </button>
-                  </div>
+          {COCKPIT_NAV_ITEMS.map((item) => {
+            const isActive = currentPage === 'cockpit' && cockpitTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                data-testid={`mobile-nav-tab-${item.id}`}
+                onClick={() => {
+                  handleCockpitTabChange(item.id);
+                  navigateToPage('cockpit');
+                }}
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center flex-1 min-h-[48px] min-w-[48px] rounded-xl px-1 transition cursor-pointer ${
+                  isActive
+                    ? 'bg-emerald-500/15 text-emerald-400 font-bold'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {item.id === 'briefing' && (
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                  </svg>
                 )}
-              </div>
-            </div>
-          </div>
-        </ErrorBoundary>
+                {item.id === 'scanner' && (
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                )}
+                {item.id === 'risk' && (
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                  </svg>
+                )}
+                {item.id === 'journal' && (
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                  </svg>
+                )}
+                {item.id === 'learn' && (
+                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 14l9-5-9-5-9 5 9 5z" />
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 14l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z" />
+                  </svg>
+                )}
+                <span className="text-xs tracking-tight mt-0.5">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
       )}
 
       {/* Guided Walkthrough Coach Mark Tour */}
@@ -1843,7 +1910,7 @@ export default function App() {
           <GuidedTourCoachMark
             isOpen={isTutorialOpen}
             onClose={handleCloseTutorial}
-            onNavigateToPricing={() => setCurrentPage('pricing')}
+            onNavigateToPricing={() => navigateToPage('pricing')}
             currentPage={currentPage}
             onSetPage={(page) => setCurrentPage(page as any)}
             onOpenRadar={() => setIsVipRadarOpen(true)}
@@ -1851,8 +1918,11 @@ export default function App() {
         </ErrorBoundary>
       )}
 
+      {/* Non-intrusive Service Worker Update Prompt */}
+      <SwUpdatePrompt />
+
       {/* Floating WhatsApp & Telegram Support Stack */}
-      <FloatingSupportFAB settings={siteSettings} />
+      <FloatingSupportFAB settings={siteSettings} hidden={isKeyboardOpen} />
     </div>
   );
 }

@@ -72,7 +72,6 @@ export default async function handler(req: any, res: any) {
         .update({
           is_vip: true,
           vip_expires_at: newExpiry,
-          credits: 9999,
           updated_at: new Date().toISOString(),
         })
         .eq('id', targetUserId)
@@ -130,7 +129,15 @@ export default async function handler(req: any, res: any) {
     }
 
     if (action === 'adjust_credits') {
-      const newCredits = Math.max(0, Number(credits) || 0);
+      const cleanReason = typeof reason === 'string' ? reason.trim() : '';
+      if (cleanReason.length < 3) {
+        return res.status(400).json({
+          ok: false,
+          error: 'A clear reason (at least 3 characters) is required when adjusting credits.',
+        });
+      }
+
+      const newCredits = Math.max(0, Math.round(Number(credits) || 0));
       const delta = newCredits - targetUser.credits;
 
       const { data: updated, error: updateErr } = await supabase
@@ -147,11 +154,11 @@ export default async function handler(req: any, res: any) {
         return res.status(500).json({ ok: false, error: updateErr.message });
       }
 
-      // Write immutable credit ledger record
+      // Write immutable credit ledger record with admin reason
       await supabase.from('credit_ledger').insert({
         user_id: targetUserId,
         delta,
-        reason: reason || 'admin_manual_adjustment',
+        reason: `admin: ${cleanReason}`.slice(0, 120),
         balance_after: newCredits,
       });
 
@@ -160,7 +167,7 @@ export default async function handler(req: any, res: any) {
         'ADJUST_CREDITS',
         'user',
         String(targetUserId),
-        { oldCredits: targetUser.credits, newCredits, delta, reason }
+        { oldCredits: targetUser.credits, newCredits, delta, reason: cleanReason }
       );
 
       return res.json({

@@ -1,7 +1,133 @@
-import type {
+import type {export const MAINTENANCE_BANNER_KEY = 'maintenance_banner';
+export const DEFAULT_MAINTENANCE_BANNER: MaintenanceBannerConfig = {
+  enabled: false,
+  message: '',
+  severity: 'warning',
+};
+const STORAGE_KEY_MAINTENANCE_BANNER = 'tickvere_maintenance_banner';
+
+export function normalizeMaintenanceBanner(
+  raw: unknown
+): MaintenanceBannerConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_MAINTENANCE_BANNER };
+  }
+  const src = raw as Record<string, unknown>;
+  const enabled = Boolean(src.enabled);
+  const message =
+    typeof src.message === 'string' ? src.message.trim().slice(0, 280) : '';
+  const severity: 'info' | 'warning' = src.severity === 'info' ? 'info' : 'warning';
+  return { enabled, message, severity };
+}
+
+export function getMaintenanceBanner(): MaintenanceBannerConfig {
+  if (typeof localStorage === 'undefined') {
+    return { ...DEFAULT_MAINTENANCE_BANNER };
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MAINTENANCE_BANNER);
+    if (raw) {
+      return normalizeMaintenanceBanner(JSON.parse(raw));
+    }
+  } catch {}
+  return { ...DEFAULT_MAINTENANCE_BANNER };
+}
+
+function broadcastMaintenanceBannerChanged(cfg: MaintenanceBannerConfig) {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(
+      new CustomEvent('tickvere_maintenance_banner_changed', { detail: cfg })
+    );
+  }
+}
+
+export async function fetchRemoteMaintenanceBanner(): Promise<MaintenanceBannerConfig> {
+  let banner = getMaintenanceBanner();
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('value')
+        .eq('key', MAINTENANCE_BANNER_KEY)
+        .maybeSingle();
+      if (!error && data?.value) {
+        banner = normalizeMaintenanceBanner(data.value);
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(banner));
+          } catch {}
+        }
+        broadcastMaintenanceBannerChanged(banner);
+        return banner;
+      }
+    } catch {}
+  }
+
+  try {
+    const res = await fetch('/api/admin/settings');
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.settings?.maintenance_banner) {
+        banner = normalizeMaintenanceBanner(data.settings.maintenance_banner);
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(banner));
+          } catch {}
+        }
+        broadcastMaintenanceBannerChanged(banner);
+        return banner;
+      }
+    }
+  } catch {}
+
+  return banner;
+}
+
+export async function saveMaintenanceBanner(
+  nextBanner: MaintenanceBannerConfig
+): Promise<{ ok: boolean; status?: number; error?: string; banner: MaintenanceBannerConfig }> {
+  const normalized = normalizeMaintenanceBanner(nextBanner);
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ key: MAINTENANCE_BANNER_KEY, value: normalized }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data?.error || `Failed to save maintenance banner (HTTP ${res.status}).`,
+        banner: normalized,
+      };
+    }
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(normalized));
+      } catch {}
+    }
+    broadcastMaintenanceBannerChanged(normalized);
+    return { ok: true, status: res.status, banner: normalized };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Network error saving maintenance banner.',
+      banner: normalized,
+    };
+  }
+}
   SiteSettings,
   NowPaymentsConfig,
   NowPaymentsPayment,
+  PaymentGatewayStatus,
   PricingPackage,
   AdminUserItem,
   VipCodeItem,
@@ -12,6 +138,7 @@ import type {
   BrokerPlatformItem,
   DirectWalletOrder,
   SignalStrength,
+  MaintenanceBannerConfig,
 } from '../types.ts';
 import { getSupabaseClient } from './supabaseClient.ts';
 import {
@@ -21,9 +148,17 @@ import {
   validateConditionsConfig,
   type ConditionsConfig,
 } from './conditions.ts';
+import {
+  DEFAULT_CREDIT_COSTS,
+  DEFAULT_SCANNER_LIMITS,
+  normalizeCreditCosts,
+  normalizeScannerLimits,
+  type CreditCostsConfig,
+  type ScannerLimitsConfig,
+} from './billingLogic.ts';
 
-export { CONDITIONS_CONFIG_KEY, DEFAULT_CONDITIONS_CONFIG };
-export type { ConditionsConfig };
+export { CONDITIONS_CONFIG_KEY, DEFAULT_CONDITIONS_CONFIG, DEFAULT_CREDIT_COSTS, DEFAULT_SCANNER_LIMITS };
+export type { ConditionsConfig, CreditCostsConfig, ScannerLimitsConfig };
 
 export function getAuthHeaders(): Record<string, string> {
   let token = '';
@@ -108,6 +243,7 @@ export const DEFAULT_PRICING_PACKAGES: PricingPackage[] = [
     credits_amount: 9999,
     bonus_credits: 0,
     price_usd: 49.0,
+    duration_days: 30,
     badge_label: 'UNLIMITED VIP',
     description: 'Strict 30-day unlimited signal computation & unlocked Safe Radar',
     is_active: true,
@@ -196,12 +332,69 @@ export const DEFAULT_NOWPAYMENTS_CONFIG: NowPaymentsConfig = {
   apiKey: '',
   ipnSecret: '',
   isSandbox: false,
-  enabled: false,
+  enabled: true,
   payoutAddress: '',
 };
 
 const STORAGE_KEY_SETTINGS = 'pulsetrade_site_settings';
-const STORAGE_KEY_NOWPAYMENTS = 'pulsetrade_nowpayments_config';
+
+async function getFreshAuthHeaders(): Promise<Record<string, string>> {
+  const base = getAuthHeaders();
+  if (base.Authorization) return base;
+  try {
+    const supabase = getSupabaseClient();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      const accessToken = data?.session?.access_token;
+      if (accessToken) {
+        return {
+          ...base,
+          Authorization: `Bearer ${accessToken}`,
+        };
+      }
+    }
+  } catch {}
+  return base;
+}
+
+async function fetchPaymentJson(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number = 15_000
+): Promise<{ ok: boolean; status: number; data: any; error?: string }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { ...init, signal: controller.signal });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        data,
+        error: data?.error || data?.message || `Request failed (${res.status})`,
+      };
+    }
+    return { ok: true, status: res.status, data };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      return {
+        ok: false,
+        status: 408,
+        data: null,
+        error: 'Payment service timed out after 15 seconds. Please try again.',
+      };
+    }
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: err?.message || 'Unable to reach payment service.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Get current site settings (synchronous fallback)
@@ -225,8 +418,8 @@ export function getSiteSettings(): SiteSettings {
 export function applyDocumentBranding(settings: SiteSettings) {
   if (typeof document === 'undefined') return;
 
-  // Title
-  if (settings.siteName) {
+  // Title (avoid clobbering per-page SEO title once route meta manager takes over)
+  if (settings.siteName && document.documentElement.dataset.seoManaged !== 'true') {
     document.title = `${settings.siteName} – ${settings.siteTagline || DEFAULT_SITE_SETTINGS.siteTagline}`;
   }
 
@@ -792,113 +985,181 @@ export function saveUserLessonsRead(userId: number | string | null | undefined, 
 }
 
 /**
- * Get NOWPayments configuration
+ * Safe non-secret NOWPayments client config (secrets are server-side env vars only).
  */
 export function getNowPaymentsConfig(): NowPaymentsConfig {
-  if (typeof window === 'undefined') return DEFAULT_NOWPAYMENTS_CONFIG;
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_NOWPAYMENTS);
-    if (raw) {
-      return { ...DEFAULT_NOWPAYMENTS_CONFIG, ...JSON.parse(raw) };
-    }
-  } catch (e) {
-    console.warn('[NOWPayments Config Parse Error]', e);
+  if (typeof window !== 'undefined' && typeof localStorage !== 'undefined') {
+    try {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.includes('nowpayments')) {
+          localStorage.removeItem(k);
+        }
+      }
+    } catch {}
   }
   return DEFAULT_NOWPAYMENTS_CONFIG;
 }
 
-/**
- * Fetch remote NOWPayments config from Supabase or server
- */
 export async function fetchRemoteNowPaymentsConfig(): Promise<NowPaymentsConfig> {
-  let config = getNowPaymentsConfig();
+  return getNowPaymentsConfig();
+}
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('app_settings')
-        .select('value')
-        .eq('key', 'nowpayments_config')
-        .single();
+export async function fetchPaymentConfigStatus(ping: boolean = false): Promise<{
+  ok: boolean;
+  status?: PaymentGatewayStatus;
+  error?: string;
+}> {
+  const headers = await getFreshAuthHeaders();
+  const qs = ping ? '?ping=true' : '';
+  const res = await fetchPaymentJson(`/api/payments/config-status${qs}`, {
+    method: 'GET',
+    headers,
+  });
 
-      if (!error && data?.value) {
-        config = { ...DEFAULT_NOWPAYMENTS_CONFIG, ...data.value };
-        localStorage.setItem(STORAGE_KEY_NOWPAYMENTS, JSON.stringify(config));
-        return config;
-      }
-    } catch (err) {
-      console.warn('[Supabase NOWPayments Fetch Error]', err);
-    }
+  if (!res.ok || !res.data?.ok) {
+    return { ok: false, error: res.error || 'Unable to load payment configuration status.' };
   }
 
-  return config;
+  return {
+    ok: true,
+    status: {
+      apiKeyConfigured: Boolean(res.data.apiKeyConfigured),
+      ipnSecretConfigured: Boolean(res.data.ipnSecretConfigured),
+      sandbox: Boolean(res.data.sandbox),
+      gatewayReachable: res.data.gatewayReachable,
+      gatewayMessage: res.data.gatewayMessage,
+    },
+  };
 }
 
 /**
- * Save NOWPayments configuration via admin settings
- */
-export async function saveNowPaymentsConfig(newConfig: NowPaymentsConfig): Promise<boolean> {
-  const merged = { ...DEFAULT_NOWPAYMENTS_CONFIG, ...newConfig };
-
-  if (typeof window !== 'undefined') {
-    localStorage.setItem(STORAGE_KEY_NOWPAYMENTS, JSON.stringify(merged));
-    window.dispatchEvent(new CustomEvent('pulsetrade_nowpayments_changed', { detail: merged }));
-  }
-
-  try {
-    const res = await fetch('/api/admin/settings', {
-      method: 'POST',
-      headers: getAuthHeaders(),
-      body: JSON.stringify({ key: 'nowpayments_config', value: merged }),
-    });
-    return res.ok;
-  } catch (err: any) {
-    console.warn('[Save NOWPayments Config Error]', err);
-    return false;
-  }
-}
-
-/**
- * Test NOWPayments API connectivity
+ * Test NOWPayments API connectivity via admin server endpoint (no secrets sent or returned)
  */
 export async function testNowPaymentsConnection(
-  _apiKey: string,
+  _apiKey?: string,
   _isSandbox: boolean = false
 ): Promise<{ success: boolean; message: string }> {
+  const res = await fetchPaymentConfigStatus(true);
+  if (!res.ok || !res.status) {
+    return {
+      success: false,
+      message: res.error || 'Failed to verify payment gateway status.',
+    };
+  }
   return {
-    success: false,
-    message: 'Payments are being set up. Payment gateway testing and live webhook integration will be enabled in Stage 5.',
+    success: Boolean(res.status.gatewayReachable),
+    message:
+      res.status.gatewayMessage ||
+      (res.status.apiKeyConfigured
+        ? 'Server gateway environment is configured.'
+        : 'Server payment gateway API key is not configured yet.'),
   };
 }
 
 /**
- * Create a live NOWPayments invoice for instant payment verification
+ * Create a live NOWPayments invoice via POST /api/payments/create
  */
-export async function createNowPaymentsPayment(_params: {
-  priceAmount: number;
+export async function createNowPaymentsPayment(params: {
+  packageId?: number | string;
+  priceAmount?: number;
   priceCurrency?: string;
   payCurrency: string;
-  orderId: string;
-  orderDescription: string;
+  orderId?: string;
+  orderDescription?: string;
 }): Promise<{ success: boolean; data?: NowPaymentsPayment; message?: string }> {
+  let resolvedPkgId = params.packageId;
+  if (resolvedPkgId === undefined && params.orderId) {
+    const match = String(params.orderId).match(/_PKG(\d+)_/i);
+    if (match) resolvedPkgId = Number(match[1]);
+  }
+
+  if (resolvedPkgId === undefined || resolvedPkgId === null || String(resolvedPkgId).trim() === '') {
+    return { success: false, message: 'A valid package selection is required.' };
+  }
+
+  const headers = await getFreshAuthHeaders();
+  const res = await fetchPaymentJson('/api/payments/create', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      packageId: Number(resolvedPkgId) || resolvedPkgId,
+      payCurrency: params.payCurrency,
+    }),
+  });
+
+  if (!res.ok || !res.data?.ok) {
+    return {
+      success: false,
+      message: res.error || 'Could not create payment invoice. Please try again.',
+    };
+  }
+
+  const d = res.data;
   return {
-    success: false,
-    message: 'Payments are being set up. Automated cryptocurrency invoices will be enabled in Stage 5.',
+    success: true,
+    data: {
+      paymentId: String(d.paymentId),
+      payAddress: String(d.payAddress),
+      payAmount: Number(d.payAmount) || 0,
+      payCurrency: String(d.payCurrency || params.payCurrency),
+      priceAmount: Number(d.priceAmount) || 0,
+      priceCurrency: String(d.priceCurrency || 'usd'),
+      orderId: String(d.orderId),
+      orderDescription: params.orderDescription || '',
+      paymentStatus: (d.status || 'waiting') as NowPaymentsPayment['paymentStatus'],
+      createdAt: new Date().toISOString(),
+      expiresAt: d.expiresAt || null,
+      applied: false,
+    },
   };
 }
 
 /**
- * Poll payment status from NOWPayments
+ * Poll payment status from GET /api/payments/status
  */
-export async function checkNowPaymentsStatus(_paymentId: string): Promise<{
+export async function checkNowPaymentsStatus(paymentId: string): Promise<{
   success: boolean;
   data?: NowPaymentsPayment;
   message?: string;
 }> {
+  if (!paymentId || !paymentId.trim()) {
+    return { success: false, message: 'Payment ID is required.' };
+  }
+
+  const headers = await getFreshAuthHeaders();
+  const res = await fetchPaymentJson(
+    `/api/payments/status?paymentId=${encodeURIComponent(paymentId.trim())}`,
+    {
+      method: 'GET',
+      headers,
+    }
+  );
+
+  if (!res.ok || !res.data?.ok) {
+    return {
+      success: false,
+      message: res.error || 'Could not retrieve payment status.',
+    };
+  }
+
+  const d = res.data;
   return {
-    success: false,
-    message: 'Payments are being set up. Real-time blockchain status tracking will be enabled in Stage 5.',
+    success: true,
+    data: {
+      paymentId: String(d.paymentId),
+      payAddress: String(d.payAddress || ''),
+      payAmount: Number(d.payAmount) || 0,
+      payCurrency: String(d.payCurrency || ''),
+      priceAmount: Number(d.priceAmount) || 0,
+      priceCurrency: String(d.priceCurrency || 'usd'),
+      orderId: String(d.orderId || ''),
+      orderDescription: '',
+      paymentStatus: (d.status || 'waiting') as NowPaymentsPayment['paymentStatus'],
+      createdAt: String(d.createdAt || new Date().toISOString()),
+      updatedAt: d.updatedAt,
+      applied: Boolean(d.applied),
+    },
   };
 }
 
@@ -942,6 +1203,12 @@ export async function fetchPricingPackages(): Promise<PricingPackage[]> {
           credits_amount: Number(d.credits_amount) || 0,
           bonus_credits: Number(d.bonus_credits) || 0,
           price_usd: Number(d.price_usd) || 0,
+          duration_days:
+            d.duration_days !== undefined && d.duration_days !== null
+              ? Number(d.duration_days)
+              : d.type === 'VIP_30_DAY'
+              ? 30
+              : null,
           badge_label: d.badge_label || '',
           description: d.description || '',
           is_active: Boolean(d.is_active),
@@ -1140,13 +1407,17 @@ export async function revokeUserVip(
 export async function adjustUserCredits(
   userId: string | number,
   credits: number,
-  _adminPin?: string
+  reason: string = 'admin_manual_adjustment'
 ): Promise<{ success: boolean; user?: any; message: string }> {
+  const cleanReason = String(reason || '').trim();
+  if (cleanReason.length < 3) {
+    return { success: false, message: 'A reason (at least 3 characters) is required.' };
+  }
   try {
     const res = await fetch('/api/admin/users', {
       method: 'POST',
       headers: getAuthHeaders(),
-      body: JSON.stringify({ action: 'adjust_credits', userId, credits, reason: 'admin_manual_adjustment' }),
+      body: JSON.stringify({ action: 'adjust_credits', userId, credits, reason: cleanReason }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok) {
@@ -1296,7 +1567,7 @@ export async function adminTestRedeemVipKey(
   }
 
   try {
-    const { data, error } = await supabase.rpc('redeem_vip', { p_code: code.trim().toUpperCase() });
+    const { data, error } = await supabase.rpc('redeem_vip_code', { p_code: code.trim().toUpperCase() });
     if (error) {
       return { success: false, message: error.message };
     }
@@ -1445,43 +1716,30 @@ export function getLocalDirectWalletOrders(): DirectWalletOrder[] {
 }
 
 export async function submitDirectWalletOrder(
-  order: Omit<DirectWalletOrder, 'id' | 'created_at' | 'status'>
+  order: Omit<DirectWalletOrder, 'id' | 'created_at' | 'status'> & { proofUrl?: string }
 ): Promise<{ success: boolean; orderId: string; message: string }> {
-  const newOrder: DirectWalletOrder = {
-    ...order,
-    id: `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    status: 'pending_admin',
-    created_at: new Date().toISOString(),
-  };
+  const packageId = order.package_id ?? (order.packageType === 'VIP_30' ? 5 : 1);
+  const headers = await getFreshAuthHeaders();
+  const res = await fetchPaymentJson('/api/payments/direct', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      packageId,
+      txHash: String(order.tx_hash || order.txHash || '').trim(),
+      proofUrl: order.proofUrl || undefined,
+      notes: `${order.coin_symbol || order.coinSymbol || 'CRYPTO'} - ${order.network || 'MAINNET'}`,
+    }),
+  });
 
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    try {
-      const { data, error } = await supabase.from('direct_orders').insert([{
-        user_id: newOrder.user_id,
-        package_id: String(newOrder.package_id),
-        amount: newOrder.price_usd,
-        tx_hash: newOrder.tx_hash,
-        status: 'PENDING',
-        reviewer_notes: `${newOrder.coin_symbol || 'CRYPTO'} - ${newOrder.network || 'MAINNET'}`,
-      }]).select().single();
-
-      if (!error && data) {
-        return {
-          success: true,
-          orderId: String(data.id),
-          message: 'Transfer submitted successfully! Status: Pending Verification.',
-        };
-      }
-    } catch (err) {
-      console.warn('[Direct Order Submit Error]', err);
-    }
+  if (!res.ok || !res.data?.ok) {
+    throw new Error(res.error || 'Failed to submit direct transfer proof.');
   }
 
   return {
     success: true,
-    orderId: newOrder.id,
-    message: 'Transfer submitted successfully! Status: Pending Verification.',
+    orderId: String(res.data.orderId),
+    message:
+      res.data.message || 'Transfer submitted successfully! Status: Pending Verification.',
   };
 }
 
@@ -1793,4 +2051,428 @@ export async function saveBrokerConfig(
   };
   return saveBrokersSettings(current);
 }
+
+// =========================================================================
+// STAGE 5B: PRODUCT LIMITS, CREDIT COSTS, USER BILLING & ADMIN MONEY
+// =========================================================================
+
+let cachedCreditCosts: CreditCostsConfig = { ...DEFAULT_CREDIT_COSTS };
+let cachedScannerLimits: ScannerLimitsConfig = { ...DEFAULT_SCANNER_LIMITS };
+
+export function getCreditCostsConfig(): CreditCostsConfig {
+  return cachedCreditCosts;
+}
+
+export function getScannerLimitsConfig(): ScannerLimitsConfig {
+  return cachedScannerLimits;
+}
+
+export async function fetchRemoteCreditCostsAndLimits(): Promise<{
+  creditCosts: CreditCostsConfig;
+  scannerLimits: ScannerLimitsConfig;
+}> {
+  try {
+    const res = await fetch('/api/admin/settings');
+    if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data?.ok && data?.settings) {
+        if (data.settings.credit_costs) {
+          cachedCreditCosts = normalizeCreditCosts(data.settings.credit_costs);
+        }
+        if (data.settings.scanner_limits) {
+          cachedScannerLimits = normalizeScannerLimits(data.settings.scanner_limits);
+        }
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('pulsetrade_product_rules_changed', {
+              detail: { creditCosts: cachedCreditCosts, scannerLimits: cachedScannerLimits },
+            })
+          );
+        }
+        return {
+          creditCosts: cachedCreditCosts,
+          scannerLimits: cachedScannerLimits,
+        };
+      }
+    }
+  } catch (err) {
+    console.warn('[Product Rules Fetch Error]', err);
+  }
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const { data } = await supabase
+        .from('app_settings')
+        .select('key, value')
+        .in('key', ['credit_costs', 'scanner_limits']);
+      for (const row of data || []) {
+        if (row.key === 'credit_costs') cachedCreditCosts = normalizeCreditCosts(row.value);
+        if (row.key === 'scanner_limits') cachedScannerLimits = normalizeScannerLimits(row.value);
+      }
+    } catch {}
+  }
+
+  return {
+    creditCosts: cachedCreditCosts,
+    scannerLimits: cachedScannerLimits,
+  };
+}
+
+export async function saveCreditCostsConfig(
+  costs: CreditCostsConfig
+): Promise<{ success: boolean; message: string; creditCosts?: CreditCostsConfig }> {
+  const normalized = normalizeCreditCosts(costs);
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ key: 'credit_costs', value: normalized }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { success: false, message: data.error || 'Could not save credit costs.' };
+    }
+    cachedCreditCosts = normalized;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('pulsetrade_product_rules_changed', {
+          detail: { creditCosts: cachedCreditCosts, scannerLimits: cachedScannerLimits },
+        })
+      );
+    }
+    return { success: true, message: 'Credit costs saved.', creditCosts: normalized };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Network error saving credit costs.' };
+  }
+}
+
+export async function saveScannerLimitsConfig(
+  limits: ScannerLimitsConfig
+): Promise<{ success: boolean; message: string; scannerLimits?: ScannerLimitsConfig }> {
+  const normalized = normalizeScannerLimits(limits);
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ key: 'scanner_limits', value: normalized }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { success: false, message: data.error || 'Could not save scanner limits.' };
+    }
+    cachedScannerLimits = normalized;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('pulsetrade_product_rules_changed', {
+          detail: { creditCosts: cachedCreditCosts, scannerLimits: cachedScannerLimits },
+        })
+      );
+    }
+    return { success: true, message: 'Scanner & checkout rules saved.', scannerLimits: normalized };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Network error saving scanner rules.' };
+  }
+}
+
+export interface UserBillingSummary {
+  profile: {
+    id: number;
+    username: string;
+    email: string;
+    credits: number;
+    isVip: boolean;
+    vipExpiresAt: string | null;
+    vipDaysLeft: number;
+    vipHoursLeft: number;
+  };
+  creditCosts: CreditCostsConfig;
+  scannerLimits: ScannerLimitsConfig;
+  ledger: Array<{
+    id: number | string;
+    delta: number;
+    reason: string;
+    ref_id?: string | null;
+    balance_after: number;
+    created_at: string;
+  }>;
+  paymentOrders: any[];
+  directOrders: any[];
+}
+
+export async function fetchUserBillingSummary(): Promise<{
+  success: boolean;
+  data?: UserBillingSummary;
+  error?: string;
+}> {
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/payments/billing', { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { success: false, error: data.error || 'Could not load billing history.' };
+    }
+    return {
+      success: true,
+      data: {
+        profile: data.profile,
+        creditCosts: normalizeCreditCosts(data.creditCosts),
+        scannerLimits: normalizeScannerLimits(data.scannerLimits),
+        ledger: data.ledger || [],
+        paymentOrders: data.paymentOrders || [],
+        directOrders: data.directOrders || [],
+      },
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || 'Network error loading billing history.' };
+  }
+}
+
+export async function authorizeOrConsumeScan(params: {
+  action: 'authorize' | 'consume';
+  profile: 'binary' | 'mt5';
+  asset: string;
+}): Promise<{
+  ok: boolean;
+  statusCode: number;
+  code?: string;
+  error?: string;
+  credits?: number;
+  cost?: number;
+  unlimited?: boolean;
+  retryAfterSeconds?: number;
+  remainingDaily?: number;
+}> {
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/signals/scan-access', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      ok: Boolean(res.ok && data?.ok),
+      statusCode: res.status,
+      code: data?.code,
+      error: data?.error,
+      credits: typeof data?.credits === 'number' ? data.credits : undefined,
+      cost: typeof data?.cost === 'number' ? data.cost : undefined,
+      unlimited: Boolean(data?.unlimited),
+      retryAfterSeconds: typeof data?.retryAfterSeconds === 'number' ? data.retryAfterSeconds : 0,
+      remainingDaily: typeof data?.remainingDaily === 'number' ? data.remainingDaily : undefined,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      statusCode: 0,
+      code: 'NETWORK_ERROR',
+      error: err?.message || 'Unable to verify scanner access right now.',
+    };
+  }
+}
+
+export async function fetchAdminMoneyOrders(): Promise<{
+  ok: boolean;
+  directOrders: any[];
+  gatewayOrders: any[];
+  error?: string;
+}> {
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/admin/orders', { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return {
+        ok: false,
+        directOrders: [],
+        gatewayOrders: [],
+        error: data.error || 'Could not load orders.',
+      };
+    }
+    return {
+      ok: true,
+      directOrders: data.directOrders || [],
+      gatewayOrders: data.gatewayOrders || [],
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      directOrders: [],
+      gatewayOrders: [],
+      error: err?.message || 'Network error loading orders.',
+    };
+  }
+}
+
+export async function resolveGatewayOrderAdmin(
+  paymentId: string,
+  action: 'approve_gateway' | 'mark_gateway_failed',
+  notes?: string
+): Promise<{ success: boolean; message: string }> {
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/admin/orders', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ action, paymentId, notes }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { success: false, message: data.error || 'Could not update gateway order.' };
+    }
+    return { success: true, message: data.message || 'Gateway order updated.' };
+  } catch (err: any) {
+    return { success: false, message: err?.message || 'Network error updating gateway order.' };
+  }
+}
+
+export async function fetchAdminAuditLogs(
+  actionFilter = '',
+  limit = 60
+): Promise<{ ok: boolean; logs: any[]; error?: string }> {
+  try {
+    const headers = await getFreshAuthHeaders();
+    const qs = new URLSearchParams({ limit: String(limit) });
+    if (actionFilter.trim()) qs.set('action', actionFilter.trim());
+    const res = await fetch(`/api/admin/audit?${qs.toString()}`, { headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      return { ok: false, logs: [], error: data.error || 'Could not load audit logs.' };
+    }
+    return { ok: true, logs: data.auditLogs || [] };
+  } catch (err: any) {
+    return { ok: false, logs: [], error: err?.message || 'Network error loading audit logs.' };
+  }
+}
+
+export const MAINTENANCE_BANNER_KEY = 'maintenance_banner';
+export const DEFAULT_MAINTENANCE_BANNER: MaintenanceBannerConfig = {
+  enabled: false,
+  message: '',
+  severity: 'warning',
+};
+const STORAGE_KEY_MAINTENANCE_BANNER = 'tickvere_maintenance_banner';
+
+export function normalizeMaintenanceBanner(
+  raw: unknown
+): MaintenanceBannerConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_MAINTENANCE_BANNER };
+  }
+  const src = raw as Record<string, unknown>;
+  const enabled = Boolean(src.enabled);
+  const message =
+    typeof src.message === 'string' ? src.message.trim().slice(0, 280) : '';
+  const severity: 'info' | 'warning' = src.severity === 'info' ? 'info' : 'warning';
+  return { enabled, message, severity };
+}
+
+export function getMaintenanceBanner(): MaintenanceBannerConfig {
+  if (typeof localStorage === 'undefined') {
+    return { ...DEFAULT_MAINTENANCE_BANNER };
+  }
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_MAINTENANCE_BANNER);
+    if (raw) {
+      return normalizeMaintenanceBanner(JSON.parse(raw));
+    }
+  } catch {}
+  return { ...DEFAULT_MAINTENANCE_BANNER };
+}
+
+function broadcastMaintenanceBannerChanged(cfg: MaintenanceBannerConfig) {
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.dispatchEvent === 'function' &&
+    typeof CustomEvent === 'function'
+  ) {
+    window.dispatchEvent(
+      new CustomEvent('tickvere_maintenance_banner_changed', { detail: cfg })
+    );
+  }
+}
+
+export async function fetchRemoteMaintenanceBanner(): Promise<MaintenanceBannerConfig> {
+  let banner = getMaintenanceBanner();
+
+  const supabase = getSupabaseClient();
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('app_settings')
+        .select('value')
+        .eq('key', MAINTENANCE_BANNER_KEY)
+        .maybeSingle();
+      if (!error && data?.value) {
+        banner = normalizeMaintenanceBanner(data.value);
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(banner));
+          } catch {}
+        }
+        broadcastMaintenanceBannerChanged(banner);
+        return banner;
+      }
+    } catch {}
+  }
+
+  try {
+    const res = await fetch('/api/admin/settings');
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.settings?.maintenance_banner) {
+        banner = normalizeMaintenanceBanner(data.settings.maintenance_banner);
+        if (typeof localStorage !== 'undefined') {
+          try {
+            localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(banner));
+          } catch {}
+        }
+        broadcastMaintenanceBannerChanged(banner);
+        return banner;
+      }
+    }
+  } catch {}
+
+  return banner;
+}
+
+export async function saveMaintenanceBanner(
+  nextBanner: MaintenanceBannerConfig
+): Promise<{ ok: boolean; status?: number; error?: string; banner: MaintenanceBannerConfig }> {
+  const normalized = normalizeMaintenanceBanner(nextBanner);
+  try {
+    const headers = await getFreshAuthHeaders();
+    const res = await fetch('/api/admin/settings', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ key: MAINTENANCE_BANNER_KEY, value: normalized }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data?.ok === false) {
+      return {
+        ok: false,
+        status: res.status,
+        error: data?.error || `Failed to save maintenance banner (HTTP ${res.status}).`,
+        banner: normalized,
+      };
+    }
+    if (typeof localStorage !== 'undefined') {
+      try {
+        localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(normalized));
+      } catch {}
+    }
+    broadcastMaintenanceBannerChanged(normalized);
+    return { ok: true, status: res.status, banner: normalized };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message || 'Network error saving maintenance banner.',
+      banner: normalized,
+    };
+  }
+}
+
 

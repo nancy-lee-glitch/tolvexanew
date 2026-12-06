@@ -48,13 +48,17 @@ export interface SignalHistoryItem {
   generatedAt: number;
   strength?: SignalStrength;
   confidence?: number;
-  outcome?: 'WIN' | 'LOSS' | 'IN_TRADE' | 'PENDING' | 'WAIT';
+  outcome?: 'WIN' | 'LOSS' | 'DRAW' | 'IN_TRADE' | 'PENDING' | 'WAIT';
   sparkline: number[];
   pipDiff?: number;
   safeCloseSuggestion?: string;
   platform?: string;
   platformProfile?: AnalysisProfile;
   expiry?: string;
+  serverSignalId?: string;
+  settlementPrice?: number;
+  rMultiple?: number | null;
+  integrityFlagged?: boolean;
 }
 
 export interface LiveRegimeInfo {
@@ -345,6 +349,7 @@ export interface DirectWalletOrder {
   tx_hash?: string;
   txHash?: string;
   notes?: string;
+  proof_url?: string;
   status: 'pending_admin' | 'approved' | 'rejected';
   created_at?: string;
   createdAt?: string;
@@ -376,6 +381,7 @@ export interface PricingPackage {
   credits_amount: number;
   bonus_credits: number;
   price_usd: number;
+  duration_days?: number | null;
   badge_label?: string;
   description?: string;
   is_active: boolean;
@@ -523,6 +529,14 @@ export interface NowPaymentsConfig {
   payoutAddress?: string;
 }
 
+export interface PaymentGatewayStatus {
+  apiKeyConfigured: boolean;
+  ipnSecretConfigured: boolean;
+  sandbox: boolean;
+  gatewayReachable?: boolean;
+  gatewayMessage?: string;
+}
+
 export interface NowPaymentsPayment {
   paymentId: string;
   payAddress: string;
@@ -532,13 +546,30 @@ export interface NowPaymentsPayment {
   priceCurrency: string;
   orderId: string;
   orderDescription: string;
-  paymentStatus: 'waiting' | 'confirming' | 'confirmed' | 'sending' | 'finished' | 'failed' | 'refunded' | 'expired';
+  paymentStatus:
+    | 'waiting'
+    | 'confirming'
+    | 'confirmed'
+    | 'sending'
+    | 'finished'
+    | 'partially_paid'
+    | 'failed'
+    | 'refunded'
+    | 'expired';
   createdAt: string;
   updatedAt?: string;
+  expiresAt?: string | null;
+  applied?: boolean;
   actuallyPaid?: number;
 }
 
 export type FeedHealthStatus = 'CONNECTING' | 'IDLE' | 'LIVE' | 'DELAYED' | 'RECONNECTING' | 'OFFLINE' | 'MARKET_CLOSED';
+
+export interface MaintenanceBannerConfig {
+  enabled: boolean;
+  message: string;
+  severity: 'info' | 'warning';
+}
 
 export type PageView =
   | 'landing'
@@ -546,13 +577,17 @@ export type PageView =
   | 'blog'
   | 'about'
   | 'pricing'
+  | 'billing'
   | 'admin'
   | 'performance'
+  | 'history'
   | 'results'
+  | 'install'
   | 'terms'
   | 'privacy'
   | 'risk'
-  | 'cookies';
+  | 'cookies'
+  | 'not-found';
 
 export type CockpitTab = 'briefing' | 'scanner' | 'risk' | 'journal' | 'learn';
 

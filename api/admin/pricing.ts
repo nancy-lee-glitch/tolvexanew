@@ -29,14 +29,23 @@ export default async function handler(req: any, res: any) {
       return res.status(400).json({ ok: false, error: 'Expected an array of packages.' });
     }
 
-    // Upsert packages
     for (const pkg of packages) {
+      const pkgType = pkg.type === 'VIP_30_DAY' || pkg.type === 'BUNDLE' ? pkg.type : 'CREDITS';
+      const rawDuration = Number(pkg.duration_days);
+      const durationDays =
+        Number.isFinite(rawDuration) && rawDuration > 0
+          ? Math.trunc(rawDuration)
+          : pkgType === 'VIP_30_DAY'
+          ? 30
+          : null;
+
       const packageData = {
         name: String(pkg.name || 'Package').trim(),
-        type: pkg.type === 'VIP_30_DAY' || pkg.type === 'BUNDLE' ? pkg.type : 'CREDITS',
+        type: pkgType,
         credits_amount: Number(pkg.credits_amount) || 0,
         bonus_credits: Number(pkg.bonus_credits) || 0,
         price_usd: Number(pkg.price_usd) || 0,
+        duration_days: durationDays,
         badge_label: pkg.badge_label ? String(pkg.badge_label).trim() : null,
         description: String(pkg.description || '').trim(),
         is_active: pkg.is_active !== false,

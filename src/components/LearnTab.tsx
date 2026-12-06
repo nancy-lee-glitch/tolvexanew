@@ -83,7 +83,7 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
             <h2 className="text-sm sm:text-base font-bold text-white">
               Short Risk &amp; Market Lessons
             </h2>
-            <p className="font-sans text-xs text-slate-400">
+            <p className="font-sans text-sm text-slate-400">
               Plain-English essentials with a 3-question check after each lesson.
             </p>
           </div>
@@ -105,7 +105,7 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
                 type="button"
                 onClick={() => setActiveLessonId(lesson.id)}
                 data-testid={`lesson-nav-${lesson.number}`}
-                className={`text-left px-3 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 ${
+                className={`min-h-[48px] text-left px-3 py-2.5 rounded-xl border transition cursor-pointer flex items-center justify-between gap-2 text-sm ${
                   isSelected
                     ? 'bg-emerald-500/15 border-emerald-500/50 text-white'
                     : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
@@ -143,14 +143,14 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
             <h3 className="text-base sm:text-lg font-black text-white mt-0.5">
               {activeLesson.title}
             </h3>
-            <p className="font-sans text-xs text-slate-400 mt-0.5">{activeLesson.summary}</p>
+            <p className="font-sans text-sm text-slate-400 mt-0.5">{activeLesson.summary}</p>
           </div>
 
           <button
             type="button"
             onClick={() => handleToggleRead(activeLesson.id)}
             data-testid="lesson-toggle-read-btn"
-            className={`px-3 py-1.5 rounded-xl border font-bold text-xs transition cursor-pointer ${
+            className={`min-h-[44px] px-3 py-2 rounded-xl border font-bold text-xs transition cursor-pointer ${
               readSet.has(activeLesson.id)
                 ? 'bg-emerald-500/20 border-emerald-500/40 text-emerald-300'
                 : 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
@@ -166,8 +166,8 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
           ))}
         </div>
 
-        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 font-sans text-xs text-slate-200">
-          <span className="font-mono font-bold uppercase text-[10px] text-emerald-300 block mb-1">
+        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 font-sans text-sm text-slate-200">
+          <span className="font-mono font-bold uppercase text-xs text-emerald-300 block mb-1">
             Key Takeaway
           </span>
           {activeLesson.keyTakeaway}
@@ -196,7 +196,7 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
                   key={q.id}
                   className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2"
                 >
-                  <div className="font-sans text-xs sm:text-sm font-semibold text-white">
+                  <div className="font-sans text-sm font-semibold text-white">
                     {qIdx + 1}. {q.prompt}
                   </div>
                   <div className="space-y-1.5">
@@ -218,7 +218,7 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
                           key={optIdx}
                           type="button"
                           onClick={() => handleSelectOption(activeLesson, q.id, optIdx)}
-                          className={`w-full text-left px-3 py-2 rounded-lg border font-sans text-xs transition cursor-pointer ${btnStyle}`}
+                          className={`min-h-[44px] w-full text-left px-3 py-2.5 rounded-lg border font-sans text-sm transition cursor-pointer ${btnStyle}`}
                         >
                           {opt}
                         </button>
@@ -227,7 +227,7 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
                   </div>
                   {isAnswered && (
                     <p
-                      className={`font-sans text-xs leading-relaxed ${
+                      className={`font-sans text-sm leading-relaxed ${
                         isCorrect ? 'text-emerald-300' : 'text-amber-300'
                       }`}
                     >

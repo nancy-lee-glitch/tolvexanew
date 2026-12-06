@@ -1,16 +1,52 @@
-import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/inter/wght.css';
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/700.css';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-// Register PWA Service Worker
+function emitSwUpdate(registration: ServiceWorkerRegistration) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent('app_sw_update', {
+      detail: { registration },
+    })
+  );
+}
+
+// Register PWA Service Worker with explicit reload update prompt
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  let refreshing = false;
+
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  });
+
   window.addEventListener('load', () => {
     navigator.serviceWorker
       .register('/sw.js')
       .then((reg) => {
-        // Successfully registered service worker
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          emitSwUpdate(reg);
+        }
+
+        reg.addEventListener('updatefound', () => {
+          const installing = reg.installing;
+          if (!installing) return;
+          installing.addEventListener('statechange', () => {
+            if (
+              installing.state === 'installed' &&
+              navigator.serviceWorker.controller
+            ) {
+              emitSwUpdate(reg);
+            }
+          });
+        });
       })
       .catch((err) => {
         console.warn('[PWA Service Worker Registration]', err);
@@ -23,5 +59,5 @@ createRoot(document.getElementById('root')!).render(
     <ErrorBoundary variant="root" fallbackTitle="Something went wrong loading the app">
       <App />
     </ErrorBoundary>
-  </StrictMode>,
+  </StrictMode>
 );

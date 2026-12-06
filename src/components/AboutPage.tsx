@@ -17,25 +17,27 @@ export function AboutPage({ onGetStarted, onLaunchCockpit }: AboutPageProps) {
           <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
           <span>Quantitative Engineering &amp; Risk Discipline</span>
         </div>
-        <h1 className="text-2xl sm:text-4xl font-black text-white font-mono">
+        <h1 className="type-h1 font-black text-white font-mono">
           About {siteName}
         </h1>
-        <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-          Pioneering sub-second statistical intelligence and strict behavioral risk protocols for retail options and FX traders worldwide.
+        <p className="text-sm text-slate-300 leading-relaxed">
+          Transparent multi-timeframe market information and behavioral risk discipline tools for forex, metals, crypto, and indices.
         </p>
       </div>
 
       {/* Hero Visual */}
       <div className="aspect-[21/9] w-full rounded-3xl overflow-hidden border border-slate-800 relative">
         <SafeImage
-          src="https://images.unsplash.com/photo-1590283603385-17ffb3a7f29f?auto=format&fit=crop&w=1200&q=80"
+          src="/og-image.jpg"
           alt="Quantitative Research Trading Desk"
           fallbackTitle={`${siteName} Quantitative Laboratory`}
+          width={1200}
+          height={630}
           className="w-full h-full object-cover opacity-85"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/30 to-transparent flex items-end p-6">
-          <div className="font-mono text-xs text-emerald-300">
-            <strong>{siteName} Core Lab</strong> • Multi-Timeframe Algorithmic Confluence Engine
+          <div className="font-mono text-sm text-emerald-300">
+            <strong>{siteName} Core Lab</strong> &bull; Multi-Timeframe Context &amp; Risk Tools
           </div>
         </div>
       </div>
@@ -43,17 +45,17 @@ export function AboutPage({ onGetStarted, onLaunchCockpit }: AboutPageProps) {
       {/* Mission & Core Philosophy */}
       <div className="grid md:grid-cols-2 gap-8 items-center">
         <div className="space-y-4">
-          <span className="text-xs font-mono font-bold uppercase text-emerald-400 tracking-widest">
+          <span className="text-sm font-mono font-bold uppercase text-emerald-400 tracking-widest">
             Our Mission
           </span>
-          <h2 className="text-xl sm:text-2xl font-black text-white font-mono">
+          <h2 className="type-h2 font-black text-white font-mono">
             Structured Multi-Timeframe Analysis for Retail Traders
           </h2>
-          <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
-            Large trading firms rely on low-latency data feeds and disciplined statistical models, while retail traders are often left with laggy indicators or bots making unrealistic win-rate promises.
+          <p className="text-sm text-slate-200 leading-relaxed">
+            Large trading firms rely on low-latency data feeds and disciplined risk checks, while retail traders are often sold black-box promises or bots claiming guaranteed accuracy.
           </p>
-          <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-            {siteName} was built as a transparent quantitative companion that combines M1/M5/M15 candle trend direction with live tick momentum, enforces a 6-second entry freshness countdown, and promotes a strict 1%–2% risk-per-trade discipline.
+          <p className="text-sm text-slate-300 leading-relaxed">
+            {siteName} is a transparent software companion that presents observable multi-timeframe context, checks adverse market conditions before you size a trade, and encourages strict 1%&ndash;2% risk-per-trade discipline.
           </p>
         </div>
 
@@ -89,47 +91,47 @@ export function AboutPage({ onGetStarted, onLaunchCockpit }: AboutPageProps) {
           </h2>
         </div>
 
-        <div className="grid md:grid-cols-2 gap-4 font-mono text-xs">
+        <div className="grid md:grid-cols-2 gap-4 font-mono text-sm">
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <div className="text-emerald-400 font-bold text-sm">01. Multi-Timeframe Confluence</div>
-            <p className="text-slate-400 leading-relaxed">
-              Signals are only generated when trend structure, micro-candle alignment, and live tick momentum agree on direction.
+            <h3 className="text-emerald-400 font-bold type-h3">01. Multi-Timeframe Confluence</h3>
+            <p className="font-sans text-sm text-slate-300 leading-relaxed">
+              Briefings and experimental scans evaluate M15, H1, H4, and M1/M5 candle structure alongside live tick momentum without black-box claims.
             </p>
           </div>
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <div className="text-teal-400 font-bold text-sm">02. 6-Second Radial Freshness</div>
-            <p className="text-slate-400 leading-relaxed">
-              If an options trade is placed more than 6 seconds after a setup triggers, market price movement increases slippage. Our radial countdown locks expired setups automatically.
+            <h3 className="text-teal-400 font-bold type-h3">02. Conditions Gate First</h3>
+            <p className="font-sans text-sm text-slate-300 leading-relaxed">
+              Checks market closure, stale quote feeds, upcoming macro events, daily rollover windows, and loss streaks before scanning.
             </p>
           </div>
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <div className="text-amber-400 font-bold text-sm">03. 2% Capital Preservation Guard</div>
-            <p className="text-slate-400 leading-relaxed">
-              Martingale staking is mathematically ruinous. Our risk advisor dynamically limits trade sizes to 2% of account balance to systematically support capital preservation.
+            <h3 className="text-amber-400 font-bold type-h3">03. 1%–2% Capital Preservation</h3>
+            <p className="font-sans text-sm text-slate-300 leading-relaxed">
+              Martingale staking increases ruin risk. Built-in calculators size MT5 lots cleanly and compute break-even win rates before you stake.
             </p>
           </div>
 
           <div className="bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-2">
-            <div className="text-indigo-400 font-bold text-sm">04. 30-Day Protected VIP Slots</div>
-            <p className="text-slate-400 leading-relaxed">
-              VIP access is managed with cryptographic keys and strict 30-calendar-day expirations. Once 30 days elapse, VIP privileges conclude cleanly to eliminate unauthorized overstay.
+            <h3 className="text-indigo-400 font-bold type-h3">04. Honest Settlement &amp; No Edge Claims</h3>
+            <p className="font-sans text-sm text-slate-300 leading-relaxed">
+              The Setup Scanner is experimental with no proven statistical edge. Logged scans settle objectively on the server for transparent review.
             </p>
           </div>
         </div>
       </div>
 
       {/* Regulatory & Risk Transparency */}
-      <div className="bg-slate-900/50 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-4 font-mono text-xs text-slate-400">
-        <h3 className="text-sm font-bold text-slate-200 uppercase">
+      <div className="bg-slate-900/50 border border-slate-800 rounded-3xl p-6 sm:p-8 space-y-4 font-sans text-sm text-slate-300">
+        <h2 className="type-h3 font-mono font-bold text-slate-100 uppercase">
           Regulatory Compliance &amp; Risk Disclosure
-        </h3>
+        </h2>
         <p className="leading-relaxed">
-          Trading binary options, digital contracts, and foreign exchange entails substantial risk of financial loss. Simulated synthetic indices are generated by a random process with no proven technical edge and are intended for practice use only. Past performance, backtests, and algorithmic statistics do not guarantee future results.
+          Trading binary options, digital contracts, CFDs, and foreign exchange entails substantial risk of financial loss. Simulated synthetic indices carry no proven technical edge and are intended for practice use only. Past performance, backtests, and historical statistics do not guarantee future results.
         </p>
         <p className="leading-relaxed">
-          {siteName} is a quantitative analytical tool and software companion, not a registered investment advisor, broker, or financial manager. You are solely responsible for determining whether any trading strategy or risk level is suitable for your financial position. Never trade with capital you cannot afford to lose.
+          {siteName} is a market-information and risk software companion, not a registered investment advisor, broker, or financial manager. You must be 18+ and follow local laws. Never trade with money you cannot afford to lose.
         </p>
       </div>
 

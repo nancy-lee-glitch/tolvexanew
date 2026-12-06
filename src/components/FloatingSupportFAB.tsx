@@ -3,21 +3,22 @@ import type { SiteSettings } from '../types.ts';
 
 interface FloatingSupportFABProps {
   settings: SiteSettings;
+  hidden?: boolean;
 }
 
-export function FloatingSupportFAB({ settings }: FloatingSupportFABProps) {
+export function FloatingSupportFAB({ settings, hidden = false }: FloatingSupportFABProps) {
   const whatsappUrl = (settings.supportWhatsapp || '').trim();
   const telegramUrl = (settings.supportTelegram || '').trim();
 
-  // If neither link is configured, render nothing
-  if (!whatsappUrl && !telegramUrl) {
+  // If neither link is configured or keyboard is open, render nothing
+  if (hidden || (!whatsappUrl && !telegramUrl)) {
     return null;
   }
 
   return (
     <div
       aria-label="Community Support Channels"
-      className="fixed bottom-24 sm:bottom-6 right-3 sm:right-5 z-40 flex flex-col items-end gap-2.5 pointer-events-auto"
+      className="fixed bottom-24 md:bottom-6 right-3 sm:right-5 z-30 flex flex-col items-end gap-2.5 pointer-events-auto"
       style={{ paddingBottom: 'env(safe-area-inset-bottom, 0px)' }}
     >
       {/* WhatsApp Button */}
@@ -30,7 +31,7 @@ export function FloatingSupportFAB({ settings }: FloatingSupportFABProps) {
           className="group relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-xl shadow-emerald-500/30 hover:scale-105 active:scale-95 transition-all duration-200 border border-emerald-300/40"
         >
           {/* Tooltip on Desktop hover */}
-          <span className="hidden sm:group-hover:inline-block absolute right-14 bg-slate-900 border border-slate-700 text-white text-[11px] font-mono py-1 px-2.5 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
+          <span className="hidden sm:group-hover:inline-block absolute right-14 bg-slate-900 border border-slate-700 text-white text-xs font-mono py-1 px-2.5 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
             WhatsApp Support
           </span>
           <svg className="w-5 h-5 sm:w-6 sm:h-6 fill-current" viewBox="0 0 24 24">
@@ -49,7 +50,7 @@ export function FloatingSupportFAB({ settings }: FloatingSupportFABProps) {
           className="group relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-full bg-sky-500 hover:bg-sky-400 text-white shadow-xl shadow-sky-500/30 hover:scale-105 active:scale-95 transition-all duration-200 border border-sky-300/40"
         >
           {/* Tooltip on Desktop hover */}
-          <span className="hidden sm:group-hover:inline-block absolute right-14 bg-slate-900 border border-slate-700 text-white text-[11px] font-mono py-1 px-2.5 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
+          <span className="hidden sm:group-hover:inline-block absolute right-14 bg-slate-900 border border-slate-700 text-white text-xs font-mono py-1 px-2.5 rounded-lg whitespace-nowrap shadow-md pointer-events-none">
             Telegram Community
           </span>
           <svg className="w-5 h-5 sm:w-6 sm:h-6 fill-current" viewBox="0 0 24 24">

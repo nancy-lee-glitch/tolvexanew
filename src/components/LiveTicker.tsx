@@ -264,7 +264,7 @@ export function LiveTicker({
                 const btc = registered.find((a) => a.symbol === 'cryBTCUSD') || ASSETS.find((a) => a.symbol === 'cryBTCUSD');
                 if (btc) onAssetChange(btc);
               }}
-              className="px-2.5 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-sm"
+              className="min-h-[44px] px-2.5 py-1.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-sm"
             >
               <span>🪙 Switch to BTC/USD (24/7)</span>
             </button>
@@ -274,7 +274,7 @@ export function LiveTicker({
                 const eth = registered.find((a) => a.symbol === 'cryETHUSD') || ASSETS.find((a) => a.symbol === 'cryETHUSD');
                 if (eth) onAssetChange(eth);
               }}
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-sm"
+              className="min-h-[44px] px-2.5 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-sm"
             >
               <span>ETH/USD</span>
             </button>
@@ -349,7 +349,7 @@ export function LiveTicker({
               key={cat.id}
               type="button"
               onClick={() => setCategoryFilter(cat.id as any)}
-              className={`px-2.5 sm:px-3 py-1.5 rounded-xl font-bold transition shrink-0 ${
+              className={`min-h-[44px] px-2.5 sm:px-3 py-1.5 rounded-xl font-bold transition shrink-0 ${
                 categoryFilter === cat.id
                   ? 'bg-slate-800 text-white border border-slate-700 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
@@ -363,7 +363,7 @@ export function LiveTicker({
           <button
             type="button"
             onClick={() => setShowAssetPickerModal((prev) => !prev)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-emerald-400 hover:text-emerald-300 font-bold transition shrink-0 cursor-pointer"
+            className="min-h-[44px] flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-emerald-400 hover:text-emerald-300 font-bold transition shrink-0 cursor-pointer"
             title="Browse full asset catalog, search, and manage favorites"
           >
             <span>🔍 Browse All Assets</span>
@@ -378,7 +378,7 @@ export function LiveTicker({
               id="vip-radar-screener-btn"
               data-tour="radar-control"
               onClick={onOpenVipRadar}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-400/20 hover:from-emerald-500/30 hover:to-teal-400/30 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-black shadow-md shadow-emerald-500/10 transition cursor-pointer"
+              className="min-h-[44px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500/20 to-teal-400/20 hover:from-emerald-500/30 hover:to-teal-400/30 border border-emerald-500/40 text-emerald-300 font-mono text-xs font-black shadow-md shadow-emerald-500/10 transition cursor-pointer"
               title="Open Market Radar Conditions Ranking"
             >
               <svg className="w-3.5 h-3.5 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -444,7 +444,7 @@ export function LiveTicker({
             <button
               type="button"
               onClick={() => setShowAppIdNotice((v) => !v)}
-              className="px-2 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono cursor-pointer"
+              className="min-h-[44px] px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-slate-200 text-xs font-mono cursor-pointer"
               title="Deriv WebSocket App ID Status"
             >
               <span>ID: {ACTIVE_APP_ID}</span>
@@ -565,7 +565,7 @@ export function LiveTicker({
                 type="button"
                 id={`tab-${asset.symbol}`}
                 onClick={() => onAssetChange(asset)}
-                className={`py-2 px-3 rounded-xl text-left transition-all shrink-0 cursor-pointer ${
+                className={`min-h-[48px] py-2 px-3 rounded-xl text-left transition-all shrink-0 cursor-pointer ${
                   isActive
                     ? 'bg-slate-900 border border-emerald-500 shadow-md shadow-emerald-500/10'
                     : 'bg-slate-900/60 border border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'

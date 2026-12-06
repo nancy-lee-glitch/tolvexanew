@@ -1393,13 +1393,15 @@ function runMt5Tests() {
       'computeMarketContext produces full MTF trend, levels map, 30d volatility, and 8wk UTC session profile with sample sizes'
     );
 
-    // 14e. Verify vercel.json has valid JSON and 20 non-synthetic daily crons + migration 010 SQL structure
+    // 14e. Verify vercel.json has valid JSON and 20 non-synthetic daily refresh crons + migration 010 SQL structure
     const vercelCfg = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
+    const refreshCrons = Array.isArray(vercelCfg.crons)
+      ? vercelCfg.crons.filter((c: any) => typeof c.path === 'string' && c.path.startsWith('/api/history/refresh'))
+      : [];
     assert(
-      Array.isArray(vercelCfg.crons) &&
-        vercelCfg.crons.length === 20 &&
+      refreshCrons.length === 20 &&
         vercelCfg.crons.every((c: any) => typeof c.path === 'string' && !/R_|1HZ|BOOM|CRASH|JD|STPRNG/i.test(c.path)),
-      `vercel.json defines 20 non-synthetic daily cron routes (got ${vercelCfg.crons?.length ?? 0})`
+      `vercel.json defines 20 non-synthetic daily cron routes (got ${refreshCrons.length})`
     );
 
     const mig010 = readFileSync(resolve(process.cwd(), 'supabase/migrations/010_candles_cache.sql'), 'utf8');
@@ -1847,8 +1849,7 @@ function runStage4EHorizonTests() {
     'src/utils/quantEngine.ts',
     'src/components/SignalEngine.tsx',
     'src/components/VipSafeRadarModal.tsx',
-    'src/components/GuidedTourCoachMark.tsx',
-    'src/components/WelcomeTutorial.tsx',
+    'src/components/OnboardingModal.tsx',
     'src/data/blogArticles.ts',
     'index.html',
   ];
@@ -2031,7 +2032,7 @@ function runStage4FPipBrandWordingTests() {
     'index.html title is "Tickvere – Live Market Analysis Companion"'
   );
   assert(
-    manifest.includes('Tickvere') && swJs.includes('tickvere-pwa-v3'),
+    manifest.includes('Tickvere') && swJs.includes('tickvere-pwa-'),
     'manifest.webmanifest and sw.js use Tickvere branding'
   );
   assert(

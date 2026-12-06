@@ -272,10 +272,55 @@ function ResearchSection({ research }: { research: ResearchSummary | null }) {
         </div>
       )}
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-left border-collapse text-xs">
+      {/* Mobile Stacked Cards (< 768px) */}
+      <div className="md:hidden space-y-2.5" data-testid="results-research-mobile-cards">
+        {research.hypotheses.map((h) => (
+          <div
+            key={h.id}
+            className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="text-sm font-sans text-white font-semibold leading-snug">
+                <span className="font-mono font-bold text-emerald-300 mr-1.5">{h.id}</span>
+                {h.name}
+              </div>
+              <span
+                className={`shrink-0 text-xs font-bold px-2 py-0.5 rounded-lg border ${
+                  h.survived
+                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                    : 'bg-slate-900 border-slate-700 text-slate-400'
+                }`}
+              >
+                {h.survived ? 'Survived' : 'Did not survive'}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-xs tabular-nums pt-1 border-t border-slate-800/80">
+              <div>
+                <span className="text-slate-400 block">Trades</span>
+                <span className="text-slate-200 font-bold">{h.trades}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">Avg R</span>
+                <span className="text-slate-200 font-bold">{formatSignedR(h.avgR)}</span>
+              </div>
+              <div>
+                <span className="text-slate-400 block">95% CI</span>
+                <span className="text-slate-300 font-bold">
+                  {h.ci95LowR !== null && h.ci95HighR !== null
+                    ? `${formatSignedR(h.ci95LowR)}..${formatSignedR(h.ci95HighR)}`
+                    : 'N/A'}
+                </span>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop Table (>= 768px) */}
+      <div className="hidden md:block overflow-x-auto">
+        <table className="w-full text-left border-collapse text-sm">
           <thead>
-            <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+            <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400">
               <th className="py-2 pr-3 font-semibold">Rule</th>
               <th className="py-2 px-3 font-semibold text-right">Trades</th>
               <th className="py-2 px-3 font-semibold text-right">Avg R</th>
@@ -453,7 +498,7 @@ export function ResultsView({
             <button
               type="button"
               onClick={onOpenBriefing}
-              className="py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer"
+              className="min-h-[44px] py-2.5 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition cursor-pointer"
             >
               Open Market Briefing &rarr;
             </button>
@@ -462,7 +507,7 @@ export function ResultsView({
             <button
               type="button"
               onClick={onBackHome}
-              className="py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs transition cursor-pointer"
+              className="min-h-[44px] py-2.5 px-4 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-sm transition cursor-pointer"
             >
               Back to Overview
             </button>

@@ -11,7 +11,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
-    "test": "tsx scripts/test-indicators.ts && tsx scripts/test-engines.ts && tsx scripts/test-registry-load.ts && tsx src/services/liveFeed.test.ts && tsx scripts/research/research.test.ts && tsx scripts/data/download-dukascopy.test.ts && tsx src/utils/briefing.test.ts && tsx src/utils/testResults.test.ts && tsx src/utils/stageP3.test.ts && tsx src/utils/stageF1.test.ts && tsx src/utils/stageF2.test.ts",
+    "test": "tsx scripts/test-indicators.ts && tsx scripts/test-engines.ts && tsx scripts/test-registry-load.ts && tsx src/services/liveFeed.test.ts && tsx scripts/research/research.test.ts && tsx scripts/data/download-dukascopy.test.ts && tsx src/utils/briefing.test.ts && tsx src/utils/testResults.test.ts && tsx src/utils/stageP3.test.ts && tsx src/utils/stageF1.test.ts && tsx src/utils/stageF2.test.ts && tsx src/utils/stageF3.test.ts && tsx scripts/test-payments.ts && tsx scripts/test-stage5b.ts && tsx scripts/test-stage4c.ts",
     "stress": "tsx scripts/stress-binary.ts",
     "backtest:real": "tsx scripts/backtest-real.ts",
     "data:duka": "tsx scripts/data/download-dukascopy.ts",

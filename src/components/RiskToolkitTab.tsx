@@ -319,7 +319,7 @@ export function RiskToolkitTab({
               type="button"
               onClick={handleSaveAccountProfile}
               disabled={savingProfile}
-              className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-bold text-[11px] transition cursor-pointer disabled:opacity-50"
+              className="min-h-[44px] px-3 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-emerald-300 font-bold text-xs sm:text-sm transition cursor-pointer disabled:opacity-50"
             >
               {savingProfile ? 'Saving...' : 'Save Account Defaults'}
             </button>
@@ -477,7 +477,7 @@ export function RiskToolkitTab({
         </div>
 
         {/* Outputs */}
-        <div className="grid grid-cols-3 gap-2.5 pt-1 tabular-nums">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1 tabular-nums">
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
             <span className="text-[10px] text-slate-400 uppercase block">Position Size</span>
             <span
@@ -530,7 +530,7 @@ export function RiskToolkitTab({
             {positionPlan.warnings.map((w) => (
               <div
                 key={w.code}
-                className={`rounded-xl border px-3 py-2 font-sans text-xs leading-relaxed ${
+                className={`rounded-xl border px-3 py-2 font-sans text-sm leading-relaxed ${
                   w.severity === 'error'
                     ? 'bg-rose-950/30 border-rose-500/40 text-rose-200'
                     : 'bg-amber-950/30 border-amber-500/40 text-amber-200'
@@ -551,7 +551,7 @@ export function RiskToolkitTab({
       <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
         <div className="border-b border-slate-800 pb-3">
           <h2 className="text-sm sm:text-base font-bold text-white">Binary Stake Planner</h2>
-          <p className="font-sans text-xs text-slate-300 mt-1">{BINARY_50_85_PLAIN_TEXT}</p>
+          <p className="font-sans text-sm text-slate-300 mt-1">{BINARY_50_85_PLAIN_TEXT}</p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -662,11 +662,41 @@ export function RiskToolkitTab({
           </div>
         </div>
 
-        {/* 45% to 60% Expected Value Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs tabular-nums">
+        {/* 45% to 60% Expected Value Cards (< 768px) */}
+        <div className="md:hidden grid grid-cols-2 gap-2" data-testid="risk-ev-mobile-cards">
+          {evTable.map((row) => {
+            const isPos = row.evPerDollar >= 0;
+            return (
+              <div
+                key={row.winRatePct}
+                className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-1 text-sm tabular-nums"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400 text-xs">Win Rate</span>
+                  <span className="font-bold text-white">{row.winRatePct}%</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400 text-xs">/ $1</span>
+                  <span className={`font-bold ${isPos ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    {isPos ? '+' : ''}${row.evPerDollar.toFixed(3)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400 text-xs">/ ${binaryStake.toFixed(0)}</span>
+                  <span className="text-slate-200 font-semibold">
+                    {row.evForStake >= 0 ? '+' : ''}${row.evForStake.toFixed(2)}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Desktop Expected Value Table (>= 768px) */}
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-left border-collapse text-sm tabular-nums">
             <thead>
-              <tr className="border-b border-slate-800 text-[10px] uppercase text-slate-400">
+              <tr className="border-b border-slate-800 text-xs uppercase text-slate-400">
                 <th className="py-1.5 pr-3">Win Rate</th>
                 <th className="py-1.5 px-3 text-right">Expected / $1 Staked</th>
                 <th className="py-1.5 pl-3 text-right">
@@ -775,7 +805,7 @@ export function RiskToolkitTab({
             onClick={handleSaveLimits}
             disabled={savingLimits}
             data-testid="limits-save-button"
-            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm transition cursor-pointer disabled:opacity-50"
           >
             {savingLimits ? 'Saving...' : user ? 'Save Limits to Account' : 'Save Limits Locally'}
           </button>

@@ -446,121 +446,191 @@ export function VipSafeRadarModal({
             </div>
 
             {filteredRows.length === 0 ? (
-              <div className="rounded-2xl border border-slate-800 bg-slate-950 p-6 text-center text-xs font-mono text-slate-400">
+              <div className="rounded-2xl border border-slate-800 bg-slate-950 p-6 text-center text-sm font-mono text-slate-400">
                 No assets match the current filter.
               </div>
             ) : (
-              <div className="rounded-2xl border border-slate-800 bg-slate-950 overflow-x-auto">
-                <table className="w-full text-left font-mono text-xs border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-800 text-[10px] uppercase tracking-wider text-slate-400 bg-slate-900/60">
-                      <th className="py-2.5 px-3">Asset</th>
-                      <th className="py-2.5 px-3">Conditions</th>
-                      <th className="py-2.5 px-3">Score</th>
-                      <th className="py-2.5 px-3">Price</th>
-                      <th className="py-2.5 px-3">Plain Reasons</th>
-                      <th className="py-2.5 px-3 text-right">Open</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-800/70">
-                    {filteredRows.map((row) => {
-                      const tone = getTrafficLightClasses(row.trafficLight);
-                      const isPlaceholderLoading = !snapshot && isLoading;
-                      const statusLabel = isPlaceholderLoading
-                        ? 'Loading'
-                        : row.status === 'no_data'
-                        ? 'No data'
-                        : `Conditions: ${row.conditionLabel}`;
-                      const priceText = isPlaceholderLoading
-                        ? 'Loading'
-                        : formatRadarPrice(row.referencePrice, row.decimals);
-                      const reasonText = isPlaceholderLoading
-                        ? 'Loading'
-                        : row.reasons.slice(0, 3).join(' • ');
+              <>
+                {/* Mobile Stacked Cards (< 768px) */}
+                <div className="md:hidden space-y-2.5" data-testid="radar-mobile-cards">
+                  {filteredRows.map((row) => {
+                    const tone = getTrafficLightClasses(row.trafficLight);
+                    const isPlaceholderLoading = !snapshot && isLoading;
+                    const statusLabel = isPlaceholderLoading
+                      ? 'Loading'
+                      : row.status === 'no_data'
+                      ? 'No data'
+                      : `Conditions: ${row.conditionLabel}`;
+                    const priceText = isPlaceholderLoading
+                      ? 'Loading'
+                      : formatRadarPrice(row.referencePrice, row.decimals);
+                    const reasonText = isPlaceholderLoading
+                      ? 'Loading'
+                      : row.reasons.slice(0, 3).join(' • ');
 
-                      return (
-                        <tr
-                          key={row.symbol}
-                          data-testid={`radar-row-${row.symbol}`}
-                          className="hover:bg-slate-900/50 transition"
-                        >
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <div className="flex items-center gap-2">
-                              <span
-                                aria-label={`Traffic light ${row.trafficLight}`}
-                                className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
-                              />
-                              <div>
-                                <div className="font-bold text-white">{row.name}</div>
-                                <div className="text-[10px] text-slate-500">
-                                  {row.symbol} &bull; {row.type}
-                                </div>
+                    return (
+                      <div
+                        key={row.symbol}
+                        data-testid={`radar-card-${row.symbol}`}
+                        className="rounded-2xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5 font-mono text-sm"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              aria-label={`Traffic light ${row.trafficLight}`}
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
+                            />
+                            <div className="min-w-0">
+                              <div className="font-bold text-white truncate">{row.name}</div>
+                              <div className="text-xs text-slate-400">
+                                {row.symbol} &bull; {row.type}
                               </div>
                             </div>
-                          </td>
+                          </div>
+                          <span
+                            className={`shrink-0 text-xs px-2 py-0.5 rounded-full border font-bold ${tone.badge}`}
+                          >
+                            {statusLabel}
+                          </span>
+                        </div>
 
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <span
-                              className={`inline-block text-[11px] px-2 py-0.5 rounded-full border font-bold ${tone.badge}`}
-                            >
-                              {statusLabel}
-                            </span>
-                          </td>
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-300 border-t border-slate-800/80 pt-2">
+                          <span>Score: <strong className="text-white">{row.score}/{row.maxScore}</strong></span>
+                          <span>Price: <strong className="text-white">{priceText}</strong></span>
+                        </div>
 
-                          <td className="py-3 px-3 whitespace-nowrap">
-                            <div className="font-black text-white">
-                              {row.score} / {row.maxScore}
-                            </div>
-                            <div className="text-[10px] text-slate-500">
-                              C:{row.scoreBreakdown.conditionsPoints} V:
-                              {row.scoreBreakdown.volatilityNormalPoints} H:
-                              {row.scoreBreakdown.busierHourPoints} N:
-                              {row.scoreBreakdown.noNewsPoints} T:
-                              {row.scoreBreakdown.trendAgreePoints}
-                            </div>
-                          </td>
+                        <p className="font-sans text-sm text-slate-300 leading-snug">
+                          {reasonText}
+                        </p>
 
-                          <td className="py-3 px-3 whitespace-nowrap text-slate-200 font-bold">
-                            {priceText}
-                          </td>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectAsset(row.asset);
+                            onClose();
+                          }}
+                          className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm transition cursor-pointer"
+                        >
+                          Select Asset
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
 
-                          <td className="py-3 px-3 font-sans text-slate-300 max-w-xs">
-                            <p className="line-clamp-2 text-[11px] leading-snug">
-                              {reasonText}
-                            </p>
-                          </td>
+                {/* Desktop Ranked Table (>= 768px) */}
+                <div className="hidden md:block rounded-2xl border border-slate-800 bg-slate-950 overflow-x-auto">
+                  <table className="w-full text-left font-mono text-xs sm:text-sm border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800 text-xs uppercase tracking-wider text-slate-400 bg-slate-900/60">
+                        <th className="py-2.5 px-3">Asset</th>
+                        <th className="py-2.5 px-3">Conditions</th>
+                        <th className="py-2.5 px-3">Score</th>
+                        <th className="py-2.5 px-3">Price</th>
+                        <th className="py-2.5 px-3">Plain Reasons</th>
+                        <th className="py-2.5 px-3 text-right">Open</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/70">
+                      {filteredRows.map((row) => {
+                        const tone = getTrafficLightClasses(row.trafficLight);
+                        const isPlaceholderLoading = !snapshot && isLoading;
+                        const statusLabel = isPlaceholderLoading
+                          ? 'Loading'
+                          : row.status === 'no_data'
+                          ? 'No data'
+                          : `Conditions: ${row.conditionLabel}`;
+                        const priceText = isPlaceholderLoading
+                          ? 'Loading'
+                          : formatRadarPrice(row.referencePrice, row.decimals);
+                        const reasonText = isPlaceholderLoading
+                          ? 'Loading'
+                          : row.reasons.slice(0, 3).join(' • ');
 
-                          <td className="py-3 px-3 whitespace-nowrap text-right">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onSelectAsset(row.asset);
-                                onClose();
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-[11px] transition cursor-pointer"
-                            >
-                              Select
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                        return (
+                          <tr
+                            key={row.symbol}
+                            data-testid={`radar-row-${row.symbol}`}
+                            className="hover:bg-slate-900/50 transition"
+                          >
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  aria-label={`Traffic light ${row.trafficLight}`}
+                                  className={`w-2.5 h-2.5 rounded-full shrink-0 ${tone.dot}`}
+                                />
+                                <div>
+                                  <div className="font-bold text-white">{row.name}</div>
+                                  <div className="text-xs text-slate-400">
+                                    {row.symbol} &bull; {row.type}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-block text-xs px-2 py-0.5 rounded-full border font-bold ${tone.badge}`}
+                              >
+                                {statusLabel}
+                              </span>
+                            </td>
+
+                            <td className="py-3 px-3 whitespace-nowrap">
+                              <div className="font-black text-white">
+                                {row.score} / {row.maxScore}
+                              </div>
+                              <div className="text-xs text-slate-400">
+                                C:{row.scoreBreakdown.conditionsPoints} V:
+                                {row.scoreBreakdown.volatilityNormalPoints} H:
+                                {row.scoreBreakdown.busierHourPoints} N:
+                                {row.scoreBreakdown.noNewsPoints} T:
+                                {row.scoreBreakdown.trendAgreePoints}
+                              </div>
+                            </td>
+
+                            <td className="py-3 px-3 whitespace-nowrap text-slate-200 font-bold">
+                              {priceText}
+                            </td>
+
+                            <td className="py-3 px-3 font-sans text-slate-300 max-w-xs">
+                              <p className="line-clamp-2 text-xs sm:text-sm leading-snug">
+                                {reasonText}
+                              </p>
+                            </td>
+
+                            <td className="py-3 px-3 whitespace-nowrap text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSelectAsset(row.asset);
+                                  onClose();
+                                }}
+                                className="min-h-[44px] px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs sm:text-sm transition cursor-pointer"
+                              >
+                                Select
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
           </section>
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 border-t border-slate-800 bg-slate-950/70 flex flex-col sm:flex-row items-center justify-between text-[11px] font-mono text-slate-400 gap-2">
+        <div className="px-4 py-3 border-t border-slate-800 bg-slate-950/70 flex flex-col sm:flex-row items-center justify-between text-xs font-mono text-slate-400 gap-2">
           <span>
             Scores combine Conditions gate (+0..+3), 30d ATR band (+1), active UTC hour (+1), quiet news (+1), and D1/H4/H1 alignment (+1).
           </span>
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-white font-bold transition cursor-pointer"
+            className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-white font-bold text-sm transition cursor-pointer"
           >
             Close
           </button>

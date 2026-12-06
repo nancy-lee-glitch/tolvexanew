@@ -348,11 +348,9 @@ const quietTicks = makeTicks(20, m1Quiet[m1Quiet.length - 1].close - 0.0002, 0.0
   assert.ok(histHtml.includes('4 MIN'), 'SignalHistory renders 4 MIN horizon label');
 
   const root = process.cwd();
-  const tutSrc = readFileSync(resolve(root, 'src/components/WelcomeTutorial.tsx'), 'utf8');
-  const tourSrc = readFileSync(resolve(root, 'src/components/GuidedTourCoachMark.tsx'), 'utf8');
-  assert.ok(tutSrc.includes('1m, 2m, 3m, 4m, or 5m'));
-  assert.ok(tourSrc.includes('1m, 2m, 3m, 4m, or 5m'));
-  console.log('PASS: Selector, resultView, SignalHistory, WelcomeTutorial, and GuidedTourCoachMark support 4m');
+  const onboardingSrc = readFileSync(resolve(root, 'src/components/OnboardingModal.tsx'), 'utf8');
+  assert.ok(onboardingSrc.includes('1m, 2m, 3m, 4m, or 5m'));
+  console.log('PASS: Selector, resultView, SignalHistory, and OnboardingModal support 4m');
 }
 
 // 5. Backtest side-by-side recording across 1m..5m including 4m

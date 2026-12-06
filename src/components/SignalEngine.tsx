@@ -49,13 +49,14 @@ import {
   fetchInstrumentSpec,
   fetchUpcomingMarketEvents,
   fetchUserTradingProfile,
-  logOutcomeToSupabase,
   logSignalToSupabase,
+  requestSignalSettlement,
   saveUserTradingProfile,
   type BrokerAssetMeta,
   type MarketEventRow,
 } from '../utils/supabaseClient.ts';
 import {
+  authorizeOrConsumeScan,
   fetchRemoteConditionsConfig,
   fetchRemoteMinActionableStrength,
   getBrokerPlatforms,
@@ -66,6 +67,15 @@ import {
   getUserLossStreakBreak,
   resolveBrokerDestinationUrl,
 } from '../utils/siteConfigManager.ts';
+import {
+  DEFAULT_CREDIT_COSTS,
+  DEFAULT_SCANNER_LIMITS,
+  getScanCost,
+  isAssetAllowedForTier,
+  isVipUserActive,
+  type CreditCostsConfig,
+  type ScannerLimitsConfig,
+} from '../utils/billingLogic.ts';
 import { useBrand } from '../utils/brand.ts';
 import { isSyntheticAsset, SYNTHETIC_INDICES_NOTICE } from '../services/symbolMap.ts';
 import { SignalHistory } from './SignalHistory.tsx';
@@ -108,6 +118,12 @@ interface SignalEngineProps {
   onConditionsChange?: (assessment: ConditionsAssessment) => void;
   onNavigateToResults?: () => void;
   journalEntries?: JournalEntry[];
+  creditCosts?: CreditCostsConfig;
+  scannerLimits?: ScannerLimitsConfig;
+  onCreditsSync?: (credits: number) => void;
+  onOpenPricing?: () => void;
+  onOpenBilling?: () => void;
+  onOpenMyHistory?: () => void;
 }
 
 export const BINARY_HORIZONS: Array<{
@@ -164,8 +180,36 @@ export function SignalEngine({
   onConditionsChange,
   onNavigateToResults,
   journalEntries,
+  creditCosts,
+  scannerLimits,
+  onCreditsSync,
+  onOpenPricing,
+  onOpenBilling,
+  onOpenMyHistory,
 }: SignalEngineProps) {
   const { siteName } = useBrand();
+  const effectiveCosts = creditCosts || DEFAULT_CREDIT_COSTS;
+  const effectiveLimits = scannerLimits || DEFAULT_SCANNER_LIMITS;
+  const isUnlimitedAccess = isVipUserActive(user) || isVIP;
+
+  const [scanCooldownLeftSec, setScanCooldownLeftSec] = useState<number>(0);
+  const [accessBlockedNotice, setAccessBlockedNotice] = useState<{
+    code?: string;
+    error: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (scanCooldownLeftSec <= 0) return;
+    const t = window.setInterval(() => {
+      setScanCooldownLeftSec((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [scanCooldownLeftSec > 0]);
+
+  useEffect(() => {
+    setAccessBlockedNotice(null);
+  }, [activeAsset?.symbol, user?.id, isUnlimitedAccess]);
+
   // 1. Unified Broker Platform Selector State (Replaces Quick/MT5 dual buttons)
   const [platforms] = useState<BrokerPlatformItem[]>(() => getBrokerPlatforms());
   const [selectedPlatformId, setSelectedPlatformId] = useState<string>(() => {
@@ -192,6 +236,13 @@ export function SignalEngine({
   // Derived Profile & quantEngine mode
   const analysisProfile: AnalysisProfile = currentPlatform.profile;
   const analysisMode: AnalysisMode = analysisProfile === 'MT5' ? 'mt5' : 'quick';
+  const scanProfileKey: 'binary' | 'mt5' = analysisMode === 'mt5' ? 'mt5' : 'binary';
+  const currentScanCost = getScanCost(scanProfileKey, effectiveCosts);
+  const assetAllowedForTier = isAssetAllowedForTier(
+    activeAsset?.symbol || '',
+    isUnlimitedAccess,
+    effectiveLimits
+  );
 
   const latestSymbolRef = useRef<string>(activeAsset?.symbol || '');
   useEffect(() => {
@@ -280,6 +331,7 @@ export function SignalEngine({
   const [autoScanSecondsRemaining, setAutoScanSecondsRemaining] = useState<number>(0);
   const [autoScanAttempt, setAutoScanAttempt] = useState<number>(0);
   const autoScanCountdownRef = useRef<NodeJS.Timeout | null>(null);
+  const settlementTimersRef = useRef<number[]>([]);
   const triggerAnalysisRef = useRef<() => void>(() => {});
   const MAX_AUTO_SCAN_ATTEMPTS = 10;
 
@@ -287,6 +339,8 @@ export function SignalEngine({
   useEffect(() => {
     return () => {
       if (autoScanCountdownRef.current) clearInterval(autoScanCountdownRef.current);
+      settlementTimersRef.current.forEach((id) => window.clearTimeout(id));
+      settlementTimersRef.current = [];
     };
   }, []);
 
@@ -567,10 +621,65 @@ export function SignalEngine({
     }
   }, [signalHistory]);
 
-  const handleUpdateHistoryOutcome = (id: string, outcome: 'WIN' | 'LOSS') => {
-    setSignalHistory((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, outcome } : item))
-    );
+  const scheduleBinaryServerSettlement = (
+    localHistoryId: string,
+    serverSignalId: string,
+    expiryEpochSec?: number | null,
+    fallbackExpirySec?: number,
+    signalSnapshot?: SignalData,
+    retryCount = 0
+  ) => {
+    if (typeof window === 'undefined' || !serverSignalId) return;
+    const targetMs =
+      typeof expiryEpochSec === 'number' && Number.isFinite(expiryEpochSec) && expiryEpochSec > 0
+        ? expiryEpochSec * 1000 + 2500
+        : Date.now() + ((fallbackExpirySec ?? 60) + 2) * 1000;
+    const delayMs = retryCount > 0 ? 6000 : Math.min(360_000, Math.max(2500, targetMs - Date.now()));
+
+    const timerId = window.setTimeout(async () => {
+      settlementTimersRef.current = settlementTimersRef.current.filter((t) => t !== timerId);
+      const res = await requestSignalSettlement(serverSignalId);
+      const match = res.results.find((r) => r.signalId === serverSignalId) || res.results[0];
+      if (!match) return;
+
+      if (match.status === 'PENDING' && retryCount < 2) {
+        scheduleBinaryServerSettlement(
+          localHistoryId,
+          serverSignalId,
+          expiryEpochSec,
+          fallbackExpirySec,
+          signalSnapshot,
+          retryCount + 1
+        );
+        return;
+      }
+
+      if (
+        (match.status === 'SETTLED' || match.status === 'ALREADY_SETTLED') &&
+        (match.outcome === 'WIN' || match.outcome === 'LOSS' || match.outcome === 'DRAW')
+      ) {
+        const settledOutcome = match.outcome;
+        setSignalHistory((prev) =>
+          prev.map((item) =>
+            item.id === localHistoryId || item.serverSignalId === serverSignalId
+              ? {
+                  ...item,
+                  outcome: settledOutcome,
+                  settlementPrice:
+                    typeof match.settlementPrice === 'number' ? match.settlementPrice : item.settlementPrice,
+                  rMultiple: typeof match.rMultiple === 'number' ? match.rMultiple : item.rMultiple,
+                  integrityFlagged: Boolean(match.integrityFlagged),
+                }
+              : item
+          )
+        );
+        if (!match.integrityFlagged && signalSnapshot) {
+          onLogOutcome(settledOutcome === 'WIN' ? 'WIN' : 'LOSS', signalSnapshot);
+        }
+      }
+    }, delayMs);
+
+    settlementTimersRef.current.push(timerId);
   };
 
   // Safe live ticks buffer — strictly use verified real ticks from live stream
@@ -741,7 +850,8 @@ export function SignalEngine({
     Boolean(activeTrade) ||
     isOtc ||
     isFeedBlockedForProfile ||
-    (analysisProfile === 'BINARY_QUICK' && safeTicks.length < 5);
+    (analysisProfile === 'BINARY_QUICK' && safeTicks.length < 5) ||
+    (Boolean(user) && !isUnlimitedAccess && (!assetAllowedForTier || scanCooldownLeftSec > 0));
 
   const normalScanLabel =
     analysisMode === 'quick'
@@ -762,6 +872,10 @@ export function SignalEngine({
       : '⚡ CONNECTING TO LIVE FEED...'
     : analysisProfile === 'BINARY_QUICK' && safeTicks.length < 5
     ? `⏳ COLLECTING LIVE TICKS (${safeTicks.length}/5)...`
+    : Boolean(user) && !isUnlimitedAccess && !assetAllowedForTier
+    ? 'VIP ASSET — PICK STARTER ASSET OR UNLOCK VIP'
+    : Boolean(user) && !isUnlimitedAccess && scanCooldownLeftSec > 0
+    ? `COOLDOWN ACTIVE (${scanCooldownLeftSec}s)`
     : isRechecking
     ? 'AUDITING MARKET DATA...'
     : isLocked
@@ -784,13 +898,18 @@ export function SignalEngine({
     overrideMeta?: SignalData['conditionsOverride'],
     fromAutoScan = false
   ) => {
-    // 1) Security check: Login required to trade
+    // 1) Security check: Login required to run Setup Scanner
     if (!user) {
+      setAccessBlockedNotice({
+        code: 'UNAUTHENTICATED',
+        error: 'Create a free account or sign in to run the Setup Scanner.',
+      });
       onOpenAuth?.('login');
       return;
     }
 
     if (isLocked || isRechecking || activeTrade) return;
+    setAccessBlockedNotice(null);
 
     // Two-tap Trading Conditions Gate ("NOT_ADVISED" requires explicit confirmation tap; never consumes credits on tap 1)
     if (!fromAutoScan && !overrideMeta?.overridden) {
@@ -969,10 +1088,46 @@ export function SignalEngine({
       return;
     }
 
-    // 6) Pre-check Credit Availability for non-VIP
-    if (!isVIP && credits <= 0) {
-      await onDeductCredit();
+    // 6) Server-enforced Tier, Asset Allow-List, Cooldown, Fair-Use Cap & Credit Pre-Check
+    if (!isUnlimitedAccess && !assetAllowedForTier) {
+      setAccessBlockedNotice({
+        code: 'ASSET_RESTRICTED',
+        error: 'This asset requires VIP access. Pick a starter asset or unlock 30-day VIP.',
+      });
       return;
+    }
+    if (!isUnlimitedAccess && scanCooldownLeftSec > 0) {
+      setAccessBlockedNotice({
+        code: 'COOLDOWN',
+        error: `Free plan allows 1 scan every ${effectiveLimits.freeCooldownSeconds} seconds. Wait ${scanCooldownLeftSec}s or unlock VIP.`,
+      });
+      return;
+    }
+
+    const authGate = await authorizeOrConsumeScan({
+      action: 'authorize',
+      profile: scanProfileKey,
+      asset: activeAsset.symbol,
+    });
+    if (!authGate.ok) {
+      if (authGate.statusCode === 401 || authGate.statusCode === 402 || authGate.statusCode === 403 || authGate.statusCode === 429) {
+        if (authGate.retryAfterSeconds && authGate.retryAfterSeconds > 0) {
+          setScanCooldownLeftSec(authGate.retryAfterSeconds);
+        }
+        setAccessBlockedNotice({
+          code: authGate.code,
+          error: authGate.error || 'Scanner access unavailable for your current plan.',
+        });
+        return;
+      }
+      // Graceful offline/local-vite dev fallback when /api/* server isn't mounted
+      if (!isUnlimitedAccess && credits < currentScanCost) {
+        setAccessBlockedNotice({
+          code: 'INSUFFICIENT_CREDITS',
+          error: `Not enough credits for this scan (${currentScanCost} required).`,
+        });
+        return;
+      }
     }
 
     setCreditNotice(null);
@@ -1175,11 +1330,45 @@ export function SignalEngine({
           };
           setSignalHistory((prev) => [historyItem, ...prev]);
 
-          if (!isVIP) {
-            await onDeductCredit();
+          const consumeRes = await authorizeOrConsumeScan({
+            action: 'consume',
+            profile: 'binary',
+            asset: activeAsset.symbol,
+          });
+          if (consumeRes.ok) {
+            if (typeof consumeRes.credits === 'number') {
+              onCreditsSync?.(consumeRes.credits);
+            }
+            if (!isUnlimitedAccess && effectiveLimits.freeCooldownSeconds > 0) {
+              setScanCooldownLeftSec(effectiveLimits.freeCooldownSeconds);
+            }
+          } else if (consumeRes.statusCode === 0 || consumeRes.statusCode === 404) {
+            if (!isUnlimitedAccess) {
+              await onDeductCredit();
+              if (effectiveLimits.freeCooldownSeconds > 0) {
+                setScanCooldownLeftSec(effectiveLimits.freeCooldownSeconds);
+              }
+            }
+          } else if (consumeRes.error) {
+            setAccessBlockedNotice({ code: consumeRes.code, error: consumeRes.error });
           }
           setCreditNotice(null);
-          logSignalToSupabase(mappedSignal);
+          logSignalToSupabase(mappedSignal).then((ack) => {
+            if (ack.ok && ack.signalId) {
+              setSignalHistory((prev) =>
+                prev.map((item) =>
+                  item.id === historyItem.id ? { ...item, serverSignalId: ack.signalId } : item
+                )
+              );
+              scheduleBinaryServerSettlement(
+                historyItem.id,
+                ack.signalId,
+                ack.expiryEpoch,
+                binaryRes.expirySeconds,
+                mappedSignal
+              );
+            }
+          });
           setIsLocked(true);
           setIsExpired(false);
           setFreshnessSec(binaryRes.enterWithinSeconds);
@@ -1473,11 +1662,38 @@ export function SignalEngine({
         setAutoScanSecondsRemaining(0);
         setAutoScanAttempt(0);
 
-        if (!isVIP) {
-          await onDeductCredit();
+        const consumeRes = await authorizeOrConsumeScan({
+          action: 'consume',
+          profile: 'mt5',
+          asset: activeAsset.symbol,
+        });
+        if (consumeRes.ok) {
+          if (typeof consumeRes.credits === 'number') {
+            onCreditsSync?.(consumeRes.credits);
+          }
+          if (!isUnlimitedAccess && effectiveLimits.freeCooldownSeconds > 0) {
+            setScanCooldownLeftSec(effectiveLimits.freeCooldownSeconds);
+          }
+        } else if (consumeRes.statusCode === 0 || consumeRes.statusCode === 404) {
+          if (!isUnlimitedAccess) {
+            await onDeductCredit();
+            if (effectiveLimits.freeCooldownSeconds > 0) {
+              setScanCooldownLeftSec(effectiveLimits.freeCooldownSeconds);
+            }
+          }
+        } else if (consumeRes.error) {
+          setAccessBlockedNotice({ code: consumeRes.code, error: consumeRes.error });
         }
         setCreditNotice(null);
-        logSignalToSupabase(generatedSignal);
+        logSignalToSupabase(generatedSignal).then((ack) => {
+          if (ack.ok && ack.signalId) {
+            setSignalHistory((prev) =>
+              prev.map((item) =>
+                item.id === historyItem.id ? { ...item, serverSignalId: ack.signalId } : item
+              )
+            );
+          }
+        });
         setIsLocked(true);
         setIsExpired(false);
         setFreshnessSec(0);
@@ -1547,35 +1763,54 @@ export function SignalEngine({
     });
   };
 
-  // Safe Close Now
+  // Close live delta preview (server settlement at expiry determines authoritative outcome)
   const handleSafeCloseNow = () => {
     if (!activeTrade || activeTrade.completed) return;
-    const finalOutcome: 'WIN' | 'LOSS' = activeTrade.pipDiff > 0 ? 'WIN' : 'LOSS';
-    finalizeTrade(finalOutcome, activeTrade.pipDiff);
+    finalizeTrade();
   };
 
-  const finalizeTrade = (outcome: 'WIN' | 'LOSS', finalPipDiff: number) => {
+  const finalizeTrade = () => {
     if (tradeTimerRef.current) clearInterval(tradeTimerRef.current);
     if (!activeTrade) return;
 
     setActiveTrade((prev) => (prev ? { ...prev, completed: true } : null));
-    if (signal) {
-      onLogOutcome(outcome, signal);
-      logOutcomeToSupabase(outcome, signal, user?.id || null);
-    }
-
-    if (signalHistory.length > 0) {
-      handleUpdateHistoryOutcome(signalHistory[0].id, outcome);
+    const latestServerId = signalHistory[0]?.serverSignalId;
+    if (latestServerId) {
+      requestSignalSettlement(latestServerId)
+        .then((res) => {
+          const match = res.results.find((r) => r.signalId === latestServerId) || res.results[0];
+          if (
+            match &&
+            (match.outcome === 'WIN' || match.outcome === 'LOSS' || match.outcome === 'DRAW')
+          ) {
+            const settledOutcome = match.outcome;
+            setSignalHistory((prev) =>
+              prev.map((item) =>
+                item.serverSignalId === latestServerId
+                  ? {
+                      ...item,
+                      outcome: settledOutcome,
+                      settlementPrice:
+                        typeof match.settlementPrice === 'number'
+                          ? match.settlementPrice
+                          : item.settlementPrice,
+                      rMultiple: typeof match.rMultiple === 'number' ? match.rMultiple : item.rMultiple,
+                      integrityFlagged: Boolean(match.integrityFlagged),
+                    }
+                  : item
+              )
+            );
+          }
+        })
+        .catch(() => {});
     }
 
     setTimeout(() => {
       setActiveTrade(null);
-      setIsLocked(false);
-      setIsExpired(false);
     }, 2000);
   };
 
-  // Live in-trade progression loop
+  // Live in-trade progression loop (visual delta tracker only; outcomes stay server-authoritative)
   useEffect(() => {
     if (!activeTrade || activeTrade.completed) return;
 
@@ -1594,8 +1829,7 @@ export function SignalEngine({
       setActiveTrade((prev) => (prev ? { ...prev, secondsRemaining: remaining, pipDiff, status } : null));
 
       if (remaining <= 0) {
-        const finalOutcome = pipDiff > 0 ? 'WIN' : 'LOSS';
-        finalizeTrade(finalOutcome, pipDiff);
+        finalizeTrade();
       }
     }, 250);
 
@@ -1604,15 +1838,8 @@ export function SignalEngine({
     };
   }, [activeTrade, currentPrice, assetPipSpec.pipSize]);
 
-  // Handle post-trade feedback
-  const handleOutcome = (outcome: 'WIN' | 'LOSS') => {
-    if (!signal) return;
-    onLogOutcome(outcome, signal);
-    logOutcomeToSupabase(outcome, signal, user?.id || null);
-
-    if (signalHistory.length > 0) {
-      handleUpdateHistoryOutcome(signalHistory[0].id, outcome);
-    }
+  // Acknowledge recorded signal and unlock scanner for the next scan
+  const handleAcknowledgeSignal = () => {
     setIsLocked(false);
     setIsExpired(false);
     setSignal(null);
@@ -1695,7 +1922,7 @@ export function SignalEngine({
               <button
                 type="button"
                 onClick={onOpenVipRadar}
-                className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-2 py-0.5 rounded font-bold hover:bg-emerald-500/30 transition flex items-center gap-1 cursor-pointer"
+                className="min-h-[44px] sm:min-h-[34px] text-xs bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 px-3 py-1.5 rounded-lg font-bold hover:bg-emerald-500/30 transition flex items-center gap-1 cursor-pointer"
               >
                 <span>Market Radar</span>
               </button>
@@ -1738,7 +1965,7 @@ export function SignalEngine({
                 id="broker-platform-select"
                 value={selectedPlatformId}
                 onChange={(e) => handlePlatformChange(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 hover:border-slate-600 rounded-xl py-2 px-3 text-xs text-white font-bold appearance-none cursor-pointer focus:border-emerald-500 focus:outline-none transition shadow-inner"
+                className="min-h-[44px] w-full bg-slate-950 border border-slate-700 hover:border-slate-600 rounded-xl py-2 px-3 text-sm sm:text-xs text-white font-bold appearance-none cursor-pointer focus:border-emerald-500 focus:outline-none transition shadow-inner"
               >
                 {platforms.filter((p) => p.enabled).map((p) => (
                   <option key={p.id} value={p.id} className="bg-slate-900 text-white">
@@ -1806,7 +2033,7 @@ export function SignalEngine({
                 setAutoScanSecondsRemaining(0);
                 setAutoScanAttempt(0);
               }}
-              className="text-[10px] text-slate-400 hover:text-white px-2 py-0.5 bg-slate-800 hover:bg-slate-700 rounded transition"
+              className="min-h-[44px] sm:min-h-[32px] text-xs text-slate-300 hover:text-white px-3 py-1 bg-slate-800 hover:bg-slate-700 rounded-lg transition cursor-pointer"
             >
               Cancel
             </button>
@@ -1829,32 +2056,32 @@ export function SignalEngine({
               {BINARY_HORIZONS.map((opt) => {
                 const isActive = opt.id === binaryHorizon;
                 return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    id={`tf-btn-${opt.id}`}
-                    onClick={() => setBinaryHorizon(opt.id)}
-                    className={`py-2 px-2 rounded-xl text-xs font-mono transition-all flex flex-col items-center justify-center gap-0.5 text-center ${
-                      isActive
-                        ? 'bg-gradient-to-b from-slate-800 to-slate-900 border-2 border-emerald-400 text-emerald-300 font-black shadow-md shadow-emerald-500/20'
-                        : 'bg-slate-950 border border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                    }`}
-                  >
-                    <span className="text-[11px] font-black leading-tight">{opt.label}</span>
-                    <span className="text-[9px] opacity-75 font-normal">{opt.sub}</span>
-                  </button>
+                    <button
+                      key={opt.id}
+                      type="button"
+                      id={`tf-btn-${opt.id}`}
+                      onClick={() => setBinaryHorizon(opt.id)}
+                      className={`min-h-[44px] py-2 px-2 rounded-xl text-xs sm:text-sm font-mono transition-all flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer ${
+                        isActive
+                          ? 'bg-gradient-to-b from-slate-800 to-slate-900 border-2 border-emerald-400 text-emerald-300 font-black shadow-md shadow-emerald-500/20'
+                          : 'bg-slate-950 border border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="text-xs font-black leading-tight">{opt.label}</span>
+                      <span className="text-[10px] opacity-75 font-normal">{opt.sub}</span>
+                    </button>
                 );
               })}
             </div>
-            <p className="text-[11px] text-slate-400 font-sans leading-snug">
+            <p className="text-xs sm:text-sm text-slate-400 font-sans leading-snug">
               How long until your trade closes. Shorter is faster and noisier, and leaves less time to place the trade.
             </p>
           </>
         ) : (
           <>
-            <div className="flex items-center justify-between gap-2 text-xs font-mono">
+            <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-mono">
               <span className="font-bold text-white">2. Trade Plan — pick the chart and your risk</span>
-              <span className="text-[10px] text-blue-300 font-bold bg-blue-950/50 border border-blue-500/30 px-2 py-0.5 rounded">
+              <span className="text-xs text-blue-300 font-bold bg-blue-950/50 border border-blue-500/30 px-2 py-0.5 rounded">
                 {activeMt5HorizonCfg.sub}
               </span>
             </div>
@@ -1868,7 +2095,7 @@ export function SignalEngine({
                     type="button"
                     id={`tf-btn-${opt.id}`}
                     onClick={() => setMt5Horizon(opt.id)}
-                    className={`py-2 px-3 rounded-xl text-xs font-mono transition-all flex flex-col items-center justify-center gap-0.5 text-center ${
+                    className={`min-h-[44px] py-2 px-3 rounded-xl text-xs sm:text-sm font-mono transition-all flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer ${
                       isActive
                         ? 'bg-gradient-to-b from-slate-800 to-slate-900 border-2 border-blue-400 text-blue-200 font-black shadow-md shadow-blue-500/20'
                         : 'bg-slate-950 border border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
@@ -1882,7 +2109,7 @@ export function SignalEngine({
             </div>
 
             {/* MT5 Account Risk Controls */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 font-mono text-[10px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 font-mono text-xs">
               <div>
                 <span className="text-slate-400 block mb-1">Account Balance ({mt5AccountCurrency})</span>
                 <div className="flex items-center gap-1">
@@ -1891,7 +2118,7 @@ export function SignalEngine({
                       key={b}
                       type="button"
                       onClick={() => handleUpdateMt5Balance(b)}
-                      className={`flex-1 py-1.5 rounded-lg text-center transition ${
+                      className={`flex-1 min-h-[44px] py-1.5 rounded-lg text-center transition cursor-pointer ${
                         mt5Balance === b ? 'bg-blue-500 text-white font-bold' : 'bg-slate-950 text-slate-400 border border-slate-800'
                       }`}
                     >
@@ -1908,7 +2135,7 @@ export function SignalEngine({
                       key={r}
                       type="button"
                       onClick={() => handleUpdateMt5RiskPct(r)}
-                      className={`flex-1 py-1.5 rounded-lg text-center transition ${
+                      className={`flex-1 min-h-[44px] py-1.5 rounded-lg text-center transition cursor-pointer ${
                         mt5RiskPct === r ? 'bg-blue-500 text-white font-bold' : 'bg-slate-950 text-slate-400 border border-slate-800'
                       }`}
                     >
@@ -1950,6 +2177,100 @@ export function SignalEngine({
           <p className="font-mono text-[11px] text-slate-300 animate-pulse truncate">
             {recheckNote}
           </p>
+        </div>
+      )}
+
+      {/* Plan Cost, Cooldown & Tier Access Strip */}
+      <div className="bg-slate-900 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-sans">
+        {!user ? (
+          <>
+            <span className="text-slate-300">
+              Market Briefing is free for guests. Create a free account to run the Setup Scanner (welcome credits included).
+            </span>
+            <button
+              type="button"
+              onClick={() => onOpenAuth?.('register')}
+              className="min-h-[36px] px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs cursor-pointer"
+            >
+              Sign in free
+            </button>
+          </>
+        ) : isUnlimitedAccess ? (
+          <>
+            <span className="text-amber-300 font-semibold">
+              VIP active &mdash; all assets unlocked (up to {effectiveLimits.vipDailyFairUseCap} scans/day). VIP uses the exact same analysis engine.
+            </span>
+            {onOpenBilling && (
+              <button
+                type="button"
+                onClick={onOpenBilling}
+                className="text-xs font-semibold text-slate-300 hover:text-white underline cursor-pointer"
+              >
+                Credits &amp; billing
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="text-slate-300 tabular-nums">
+              <span>
+                This scan uses <strong className="text-white">{currentScanCost}</strong>{' '}
+                {currentScanCost === 1 ? 'credit' : 'credits'} (WAIT outcomes are free)
+              </span>
+              <span className="text-slate-500">
+                {' '}&bull; 1 scan per {effectiveLimits.freeCooldownSeconds}s
+                {scanCooldownLeftSec > 0 ? ` (${scanCooldownLeftSec}s left)` : ''}
+              </span>
+            </div>
+            <div className="flex items-center gap-3">
+              {!assetAllowedForTier && (
+                <span className="text-amber-300 font-semibold">VIP asset</span>
+              )}
+              {onOpenPricing && (
+                <button
+                  type="button"
+                  onClick={onOpenPricing}
+                  className="text-xs font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
+                >
+                  Upgrade / Top up
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Tier / Cooldown / Credits Blocked Notice */}
+      {accessBlockedNotice && (
+        <div
+          data-testid="scanner-access-blocked"
+          className="bg-amber-950/40 border border-amber-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100"
+        >
+          <span>{accessBlockedNotice.error}</span>
+          <div className="flex items-center gap-2">
+            {accessBlockedNotice.code === 'UNAUTHENTICATED' && (
+              <button
+                type="button"
+                onClick={() => onOpenAuth?.('login')}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+              >
+                Sign in free
+              </button>
+            )}
+            {(accessBlockedNotice.code === 'ASSET_RESTRICTED' ||
+              accessBlockedNotice.code === 'INSUFFICIENT_CREDITS' ||
+              accessBlockedNotice.code === 'DAILY_CAP_REACHED' ||
+              accessBlockedNotice.code === 'COOLDOWN') &&
+              onOpenPricing && (
+                <button
+                  type="button"
+                  onClick={onOpenPricing}
+                  className="min-h-[36px] px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                >
+                  See plans
+                </button>
+              )}
+          </div>
         </div>
       )}
 
@@ -2180,7 +2501,7 @@ export function SignalEngine({
                     )}
                   </div>
                 </div>
-                <p className="text-xs sm:text-sm text-white font-medium leading-snug">
+                <p className="text-sm text-white font-medium leading-snug">
                   {resultView.verdict.plainSentence}
                 </p>
               </div>
@@ -2189,20 +2510,20 @@ export function SignalEngine({
             {/* 2. Single row of 3 key facts: Expiry, Enter within (live seconds), Suggested stake ($) */}
             <div className="grid grid-cols-3 gap-2 font-mono text-center">
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <span className="text-[10px] text-slate-400 block">Expiry</span>
-                <span className="text-xs sm:text-sm font-black text-cyan-300 block mt-0.5">
+                <span className="text-xs text-slate-400 block">Expiry</span>
+                <span className="text-sm font-black text-cyan-300 block mt-0.5">
                   {resultView.keyFacts.expiryLabel}
                 </span>
               </div>
               <div className={`bg-slate-950 border rounded-xl p-2 ${isExpired ? 'border-rose-500/50' : 'border-emerald-500/40'}`}>
-                <span className="text-[10px] text-slate-400 block">Enter within</span>
-                <span className={`text-xs sm:text-sm font-black block mt-0.5 tabular-nums ${isExpired ? 'text-rose-400' : 'text-emerald-400'}`}>
+                <span className="text-xs text-slate-400 block">Enter within</span>
+                <span className={`text-sm font-black block mt-0.5 tabular-nums ${isExpired ? 'text-rose-400' : 'text-emerald-400'}`}>
                   {isExpired ? 'Expired' : `${Math.max(0, Math.ceil(freshnessSec))}s`}
                 </span>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
-                <span className="text-[10px] text-slate-400 block">Suggested stake</span>
-                <span className="text-xs sm:text-sm font-black text-white block mt-0.5 tabular-nums">
+                <span className="text-xs text-slate-400 block">Suggested stake</span>
+                <span className="text-sm font-black text-white block mt-0.5 tabular-nums">
                   ${resultView.keyFacts.suggestedStakeUsd.toFixed(2)}
                 </span>
               </div>
@@ -2210,8 +2531,8 @@ export function SignalEngine({
 
             {/* 3. Why (exactly 3 bullets, <= 90 chars each) */}
             <div className="space-y-1">
-              <div className="text-[11px] font-mono font-bold text-slate-300 uppercase">Why</div>
-              <ul className="space-y-1 text-xs text-slate-300">
+              <div className="text-xs font-mono font-bold text-slate-300 uppercase">Why</div>
+              <ul className="space-y-1 text-sm text-slate-300">
                 {resultView.whyBullets.map((bullet, idx) => (
                   <li key={idx} className="flex items-start gap-2 leading-snug">
                     <span className="text-emerald-400 font-bold shrink-0">&bull;</span>
@@ -2222,7 +2543,7 @@ export function SignalEngine({
             </div>
 
             {/* 4. One strength chip (ONLY when signal.direction !== 'WAIT') + ONE break-even line */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] font-mono">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs font-mono">
               {signal.direction !== 'WAIT' && (
                 <span
                   data-testid="single-strength-chip"
@@ -2246,7 +2567,7 @@ export function SignalEngine({
             </div>
 
             {/* 5. One short risk line */}
-            <p className="text-[11px] text-slate-400 leading-snug">
+            <p className="text-xs sm:text-sm text-slate-400 leading-snug">
               {resultView.riskLine}
             </p>
 
@@ -2256,7 +2577,7 @@ export function SignalEngine({
                 type="button"
                 aria-expanded={isMoreDetailsOpen}
                 onClick={() => setIsMoreDetailsOpen((prev) => !prev)}
-                className="w-full flex items-center justify-between py-1.5 px-2.5 rounded-xl bg-slate-950 hover:bg-slate-800/70 border border-slate-800 text-xs font-mono font-semibold text-slate-200 transition cursor-pointer"
+                className="w-full min-h-[44px] flex items-center justify-between py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800/70 border border-slate-800 text-sm font-mono font-semibold text-slate-200 transition cursor-pointer"
               >
                 <span>More details</span>
                 <span className="text-slate-400">{isMoreDetailsOpen ? '▲ Hide' : '▼ Show'}</span>
@@ -2472,14 +2793,14 @@ export function SignalEngine({
                 <button
                   type="button"
                   onClick={handleCopyMt5Setup}
-                  className="w-full py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs rounded-xl shadow-md shadow-blue-500/20 transition flex items-center justify-center gap-1.5 active:scale-98 cursor-pointer"
+                  className="w-full min-h-[44px] py-2.5 px-3 bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm rounded-xl shadow-md shadow-blue-500/20 transition flex items-center justify-center gap-1.5 active:scale-98 cursor-pointer"
                 >
                   {copiedMt5Text ? <span>✓ Copied order</span> : <span>{resultView.orderTicket.primaryButtonLabel}</span>}
                 </button>
               ) : (
                 <div
                   data-testid="mt5-copy-disabled-note"
-                  className="w-full py-2.5 px-3 bg-slate-900 border border-slate-700 text-slate-400 font-mono font-semibold text-xs rounded-xl text-center"
+                  className="w-full min-h-[44px] py-2.5 px-3 bg-slate-900 border border-slate-700 text-slate-400 font-mono font-semibold text-sm rounded-xl text-center"
                 >
                   {resultView.orderTicket.cannotCopyReason || "Can't copy: lot size is below your broker's minimum"}
                 </div>
@@ -2487,14 +2808,14 @@ export function SignalEngine({
             </div>
 
             {/* 3. One Validity Line */}
-            <p data-testid="mt5-validity-line" className="text-xs font-mono text-blue-200 leading-snug">
+            <p data-testid="mt5-validity-line" className="text-sm font-mono text-blue-200 leading-snug">
               {resultView.validityLine}
             </p>
 
             {/* 4. Why (3 bullets including higher-timeframe bias) */}
             <div className="space-y-1">
-              <div className="text-[11px] font-mono font-bold text-slate-300 uppercase">Why</div>
-              <ul className="space-y-1 text-xs text-slate-300">
+              <div className="text-xs font-mono font-bold text-slate-300 uppercase">Why</div>
+              <ul className="space-y-1 text-sm text-slate-300">
                 {resultView.whyBullets.map((bullet, idx) => (
                   <li key={idx} className="flex items-start gap-2 leading-snug">
                     <span className="text-blue-400 font-bold shrink-0">&bull;</span>
@@ -2506,7 +2827,7 @@ export function SignalEngine({
 
             {/* 5. Single strength chip (ONLY when signal.direction !== 'WAIT') */}
             {signal.direction !== 'WAIT' && (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                 <span
                   data-testid="single-strength-chip"
                   className="inline-flex items-center gap-1.5 bg-slate-950 border border-slate-700 px-2.5 py-1 rounded-lg text-slate-300"
@@ -2531,7 +2852,7 @@ export function SignalEngine({
                 type="button"
                 aria-expanded={isMoreDetailsOpen}
                 onClick={() => setIsMoreDetailsOpen((prev) => !prev)}
-                className="w-full flex items-center justify-between py-1.5 px-2.5 rounded-xl bg-slate-950 hover:bg-slate-800/70 border border-slate-800 text-xs font-mono font-semibold text-slate-200 transition cursor-pointer"
+                className="w-full min-h-[44px] flex items-center justify-between py-2 px-3 rounded-xl bg-slate-950 hover:bg-slate-800/70 border border-slate-800 text-sm font-mono font-semibold text-slate-200 transition cursor-pointer"
               >
                 <span>More details</span>
                 <span className="text-slate-400">{isMoreDetailsOpen ? '▲ Hide' : '▼ Show'}</span>
@@ -2539,7 +2860,7 @@ export function SignalEngine({
 
               {isMoreDetailsOpen && (
                 <div className="mt-3 space-y-3">
-                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-[11px] space-y-2 text-slate-300">
+                  <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 font-mono text-xs sm:text-sm space-y-2 text-slate-300">
                     <div className="text-cyan-300 font-semibold">
                       {resultView.moreDetails.needsAtLeastWinRateLine}
                     </div>
@@ -2563,7 +2884,7 @@ export function SignalEngine({
                     <button
                       type="button"
                       onClick={handleCopyMt5Json}
-                      className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-slate-200 font-bold text-[11px] rounded-lg border border-slate-700 transition cursor-pointer"
+                      className="min-h-[44px] py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-slate-200 font-bold text-xs sm:text-sm rounded-lg border border-slate-700 transition cursor-pointer"
                     >
                       {copiedMt5Json ? '✓ Copied EA JSON' : 'Copy EA JSON'}
                     </button>
@@ -2594,55 +2915,55 @@ export function SignalEngine({
         )}
       </div>
 
-      {/* 7. MANDATORY OUTCOME FEEDBACK LOOP */}
+      {/* 7. SERVER SETTLEMENT ACKNOWLEDGEMENT (No manual win/loss submission) */}
       {isLocked && (
         <div
-          id="mandatory-outcome-loop"
-          className="bg-slate-900 border border-amber-500/40 rounded-2xl p-3.5 shadow-xl space-y-2.5 animate-in fade-in duration-300"
+          id="server-settlement-panel"
+          className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5 space-y-2.5"
         >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
-              <h4 className="text-xs font-mono font-bold text-amber-300 uppercase tracking-wider">
-                Session Recalibration Feedback
-              </h4>
-            </div>
-            <span className="text-[10px] font-mono text-slate-500">Lockout Engaged</span>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-mono font-bold text-emerald-300 uppercase tracking-wider">
+              Server Verification Active
+            </h4>
+            <span className="text-[10px] font-mono text-slate-400">Objective Settlement</span>
           </div>
-          <p className="text-xs text-slate-400">
-            Log outcome to unlock the next experimental scan.
+          <p className="text-xs text-slate-300">
+            {analysisMode === 'quick'
+              ? 'Outcomes are settled automatically by the server at contract expiry using Deriv price data (ties settle as DRAW and count as a loss).'
+              : 'Outcomes are settled automatically by the server from M5 bars once Stop-Loss or TP1 hits, or after 48 hours at market.'}
           </p>
 
-          <div className="grid grid-cols-2 gap-2 pt-1 font-mono">
+          <div className="flex flex-col sm:flex-row gap-2 pt-1 font-mono">
             <button
               type="button"
-              id="btn-outcome-won"
-              onClick={() => handleOutcome('WIN')}
-              className="py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm rounded-xl transition shadow-md shadow-emerald-500/20 flex items-center justify-center gap-1.5"
+              id="btn-unlock-scanner"
+              onClick={handleAcknowledgeSignal}
+              className="flex-1 min-h-[44px] py-2.5 px-3 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs sm:text-sm rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              TRADE WON
+              Ready for Next Scan
             </button>
-            <button
-              type="button"
-              id="btn-outcome-lost"
-              onClick={() => handleOutcome('LOSS')}
-              className="py-2.5 px-3 bg-rose-500 hover:bg-rose-400 text-white font-black text-xs sm:text-sm rounded-xl transition shadow-md shadow-rose-500/20 flex items-center justify-center gap-1.5"
-            >
-              TRADE LOST
-            </button>
+            {onOpenMyHistory && (
+              <button
+                type="button"
+                onClick={onOpenMyHistory}
+                className="min-h-[44px] py-2.5 px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs rounded-xl transition cursor-pointer"
+              >
+                My history &rarr;
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {/* 8. PRIMARY TRIGGER SCAN BUTTON (Sticky / Mobile-Optimized) */}
-      <div className="sticky bottom-[calc(env(safe-area-inset-bottom)+56px)] md:static z-20 pt-2 pb-2 bg-slate-950/90 md:bg-transparent backdrop-blur-md md:backdrop-blur-none -mx-1 px-1">
+      <div className="sticky bottom-[calc(max(env(safe-area-inset-bottom,0px),8px)+64px)] md:static z-20 pt-2 pb-2 bg-slate-950/90 md:bg-transparent backdrop-blur-md md:backdrop-blur-none -mx-1 px-1">
         <button
           type="button"
           id="btn-analyse-trigger"
           data-tour="generate-signal"
           onClick={() => handleTriggerAnalysis()}
           disabled={analyseGate.disabled}
-          className={`w-full py-3.5 px-4 rounded-2xl font-black font-mono text-xs sm:text-sm uppercase tracking-wider shadow-2xl transition-all duration-200 flex items-center justify-center gap-2 ${
+          className={`min-h-[48px] w-full py-3.5 px-4 rounded-2xl font-black font-mono text-xs sm:text-sm uppercase tracking-wider shadow-2xl transition-all duration-200 flex items-center justify-center gap-2 ${
             isOtc
               ? 'bg-amber-950/40 text-amber-300 border border-amber-500/50 cursor-not-allowed opacity-90'
               : feedHealthStatus === 'MARKET_CLOSED'
@@ -2681,7 +3002,11 @@ export function SignalEngine({
       </div>
 
       {/* 9. SIGNAL HISTORY TABLE */}
-      <SignalHistory signals={signalHistory} activeAsset={activeAsset} onUpdateOutcome={handleUpdateHistoryOutcome} />
+      <SignalHistory
+        signals={signalHistory}
+        activeAsset={activeAsset}
+        onOpenMyHistory={onOpenMyHistory}
+      />
     </div>
   );
 }

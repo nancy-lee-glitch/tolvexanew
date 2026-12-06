@@ -5,7 +5,7 @@ import { formatDistanceUnitWord, resolveAssetPipSpec } from '../utils/instrument
 interface SignalHistoryProps {
   signals: SignalHistoryItem[];
   activeAsset: AssetConfig;
-  onUpdateOutcome?: (id: string, outcome: 'WIN' | 'LOSS') => void;
+  onOpenMyHistory?: () => void;
 }
 
 export type HistoryFilterTab = 'ALL' | 'WON' | 'LOST';
@@ -20,7 +20,7 @@ export function formatHistoryHorizonLabel(timeframe: string): string {
   return tf.toUpperCase();
 }
 
-export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalHistoryProps) {
+export function SignalHistory({ signals, activeAsset, onOpenMyHistory }: SignalHistoryProps) {
   const [filterTab, setFilterTab] = useState<HistoryFilterTab>('ALL');
   const [visibleCount, setVisibleCount] = useState<number>(10);
 
@@ -31,14 +31,17 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
     );
   }, [signals]);
 
-  // Compute real session stats based purely on user outcomes
-  const { wins, losses, totalLogged, winRateStr } = useMemo(() => {
-    const logged = actionableSignals.filter((s) => s.outcome === 'WIN' || s.outcome === 'LOSS');
+  // Compute session stats from server-settled outcomes (DRAW counts as loss)
+  const { wins, losses, draws, winRateStr } = useMemo(() => {
+    const logged = actionableSignals.filter(
+      (s) => s.outcome === 'WIN' || s.outcome === 'LOSS' || s.outcome === 'DRAW'
+    );
     const w = logged.filter((s) => s.outcome === 'WIN').length;
-    const l = logged.filter((s) => s.outcome === 'LOSS').length;
+    const d = logged.filter((s) => s.outcome === 'DRAW').length;
+    const l = logged.filter((s) => s.outcome === 'LOSS' || s.outcome === 'DRAW').length;
     const total = w + l;
     const rate = total > 0 ? `${((w / total) * 100).toFixed(1)}%` : '—';
-    return { wins: w, losses: l, totalLogged: total, winRateStr: rate };
+    return { wins: w, losses: l, draws: d, winRateStr: rate };
   }, [actionableSignals]);
 
   // Filtered by selected tab
@@ -47,7 +50,7 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
       case 'WON':
         return actionableSignals.filter((s) => s.outcome === 'WIN');
       case 'LOST':
-        return actionableSignals.filter((s) => s.outcome === 'LOSS');
+        return actionableSignals.filter((s) => s.outcome === 'LOSS' || s.outcome === 'DRAW');
       case 'ALL':
       default:
         return actionableSignals;
@@ -72,7 +75,7 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
     sparkline: number[] = [],
     entryPrice: number,
     direction: 'CALL' | 'PUT' | 'BUY' | 'SELL' | 'WAIT',
-    outcome?: 'WIN' | 'LOSS' | 'IN_TRADE' | 'PENDING' | 'WAIT'
+    outcome?: 'WIN' | 'LOSS' | 'DRAW' | 'IN_TRADE' | 'PENDING' | 'WAIT'
   ) => {
     if (!sparkline || sparkline.length < 2) {
       return <span className="text-[10px] text-slate-600 font-mono">No spark</span>;
@@ -103,9 +106,19 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
 
     const areaData = `${pathData} L ${coords[coords.length - 1].x.toFixed(1)} ${height} L ${coords[0].x.toFixed(1)} ${height} Z`;
 
-    const isFavorable = outcome === 'WIN' || (!outcome && (isBull ? points[points.length - 1] >= entryPrice : points[points.length - 1] <= entryPrice));
-    const strokeColor = isFavorable ? '#10b981' : outcome === 'LOSS' ? '#f43f5e' : '#38bdf8';
-    const fillColor = isFavorable ? 'rgba(16, 185, 129, 0.15)' : outcome === 'LOSS' ? 'rgba(244, 63, 94, 0.15)' : 'rgba(56, 189, 248, 0.15)';
+    const isFavorable =
+      outcome === 'WIN' ||
+      (!outcome && (isBull ? points[points.length - 1] >= entryPrice : points[points.length - 1] <= entryPrice));
+    const strokeColor = isFavorable
+      ? '#10b981'
+      : outcome === 'LOSS' || outcome === 'DRAW'
+      ? '#f43f5e'
+      : '#38bdf8';
+    const fillColor = isFavorable
+      ? 'rgba(16, 185, 129, 0.15)'
+      : outcome === 'LOSS' || outcome === 'DRAW'
+      ? 'rgba(244, 63, 94, 0.15)'
+      : 'rgba(56, 189, 248, 0.15)';
 
     return (
       <div className="relative flex flex-col items-center">
@@ -135,10 +148,9 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
             cy={coords[coords.length - 1].y}
             r="3.5"
             fill={strokeColor}
-            className="animate-pulse"
           />
         </svg>
-        <span className="text-[9px] font-mono text-slate-500 mt-0.5">
+        <span className="text-[9px] font-mono tabular-nums text-slate-500 mt-0.5">
           Strike: <span className="text-slate-300 font-semibold">{entryPrice.toFixed(activeAsset.decimals)}</span>
         </span>
       </div>
@@ -146,8 +158,8 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
   };
 
   return (
-    <div id="signal-history-section" className="bg-slate-900 border border-slate-800 rounded-2xl p-4 shadow-xl space-y-3 font-mono">
-      {/* Header with Title & Genuine Performance Snapshot */}
+    <div id="signal-history-section" className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3 font-mono">
+      {/* Header with Title & Server-Settled Snapshot */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
@@ -158,26 +170,37 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
           <div>
             <h3 className="text-sm font-bold text-white flex items-center gap-2">
               <span>ACTIONABLE TRADE HISTORY</span>
-              <span className="text-[10px] font-normal px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+              <span className="text-[10px] font-normal px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 tabular-nums">
                 {actionableSignals.length} recorded
               </span>
             </h3>
             <p className="text-[11px] text-slate-400">
-              Verified signal ledger with strike, direction, time &amp; relative price sparkline
+              Server-verified outcomes from Deriv feed (ties settle as DRAW &amp; count as a loss)
             </p>
           </div>
         </div>
 
-        {/* Real Accuracy Metric Box (No fake baseline) */}
-        <div className="flex items-center gap-2 self-start sm:self-auto bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs">
-          <span className="text-slate-400">Session Accuracy:</span>
-          <span className={`font-black ${winRateStr !== '—' && parseFloat(winRateStr) >= 50 ? 'text-emerald-400' : 'text-slate-200'}`}>
-            {winRateStr}
-          </span>
-          <span className="text-slate-600">|</span>
-          <span className="text-emerald-400 font-bold">{wins}W</span>
-          <span className="text-slate-600">/</span>
-          <span className="text-rose-400 font-bold">{losses}L</span>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <div className="flex items-center gap-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs tabular-nums">
+            <span className="text-slate-400">Settled Win Rate:</span>
+            <span className={`font-black ${winRateStr !== '—' && parseFloat(winRateStr) >= 50 ? 'text-emerald-400' : 'text-slate-200'}`}>
+              {winRateStr}
+            </span>
+            <span className="text-slate-600">|</span>
+            <span className="text-emerald-400 font-bold">{wins}W</span>
+            <span className="text-slate-600">/</span>
+            <span className="text-rose-400 font-bold">{losses}L</span>
+            {draws > 0 && <span className="text-slate-400 text-[10px]">({draws}D)</span>}
+          </div>
+          {onOpenMyHistory && (
+            <button
+              type="button"
+              onClick={onOpenMyHistory}
+              className="min-h-[44px] sm:min-h-[34px] px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-300 text-xs font-bold transition cursor-pointer"
+            >
+              My history &rarr;
+            </button>
+          )}
         </div>
       </div>
 
@@ -196,9 +219,9 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
                 setFilterTab(tab.id as HistoryFilterTab);
                 setVisibleCount(10);
               }}
-              className={`px-3 py-1 rounded-xl font-bold transition ${
+              className={`min-h-[44px] sm:min-h-[34px] px-3 py-1 rounded-xl font-bold transition cursor-pointer ${
                 filterTab === tab.id
-                  ? 'bg-slate-800 text-white border border-slate-700 shadow-sm'
+                  ? 'bg-slate-800 text-white border border-slate-700'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
               }`}
             >
@@ -207,7 +230,7 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
           ))}
         </div>
 
-        <span className="text-[10px] text-slate-500 hidden sm:inline">
+        <span className="text-[10px] text-slate-500 hidden sm:inline tabular-nums">
           Showing {displayedList.length} of {filteredList.length}
         </span>
       </div>
@@ -215,22 +238,22 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
       {/* Signals Ledger List */}
       {displayedList.length === 0 ? (
         <div className="text-center py-8 px-4 bg-slate-950/60 border border-slate-800/60 rounded-xl space-y-2">
-          <div className="w-9 h-9 mx-auto rounded-full bg-slate-800/60 flex items-center justify-center text-slate-400">
+          <div className="w-9 h-9 mx-auto rounded-xl bg-slate-800/60 flex items-center justify-center text-slate-400">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </div>
           <p className="text-xs text-slate-300 font-bold">
             {filterTab === 'WON'
-              ? 'No winning trades logged yet'
+              ? 'No server-settled winning trades yet'
               : filterTab === 'LOST'
-              ? 'No losing trades logged'
+              ? 'No server-settled losing trades yet'
               : 'No actionable signals generated in current session'}
           </p>
           <p className="text-[11px] text-slate-500 max-w-md mx-auto">
             {filterTab === 'ALL'
-              ? 'Click "Scan Binary Signal" or "Scan MT5 Setup" above to evaluate market conditions. Confirmed CALL/PUT/BUY/SELL setups appear here.'
-              : 'Trades marked with outcomes will appear under this category tab.'}
+              ? 'Run a Setup Scanner check above. Outcomes are settled automatically by the server at expiry or when TP1/SL is reached.'
+              : 'Outcomes appear here once verified by the server from Deriv market data.'}
           </p>
         </div>
       ) : (
@@ -239,8 +262,10 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
             const isCall = sig.direction === 'CALL' || (sig.direction as string) === 'BUY';
             const isWin = sig.outcome === 'WIN';
             const isLoss = sig.outcome === 'LOSS';
+            const isDraw = sig.outcome === 'DRAW';
             const isInTrade = sig.outcome === 'IN_TRADE';
             const profileLabel = sig.platformProfile === 'MT5' ? 'MetaTrader 5' : 'Quick Expiry';
+            const rowSpec = resolveAssetPipSpec({ symbol: sig.asset, name: sig.asset });
 
             return (
               <div
@@ -250,7 +275,7 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
                 {/* 1. Asset & Direction */}
                 <div className="flex items-center gap-3 min-w-[170px]">
                   <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 shadow-md ${
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
                       isCall
                         ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
                         : 'bg-rose-500/15 border border-rose-500/30 text-rose-400'
@@ -268,43 +293,49 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
                   </div>
 
                   <div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-white text-xs">{sig.asset}</span>
-                      <span className="text-[10px] px-1.5 py-0.2 rounded bg-slate-800 text-cyan-300 font-semibold border border-slate-700">
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-semibold border border-slate-700">
                         {formatHistoryHorizonLabel(sig.expiry || sig.timeframe)}
                       </span>
-                      <span className="text-[9px] px-1.5 py-0.2 rounded bg-slate-900 text-slate-400 border border-slate-800">
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
                         {profileLabel}
                       </span>
                     </div>
-                    <div className="flex items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
                       <span className={isCall ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
                         {sig.direction}
                       </span>
                       <span>&bull;</span>
                       <span className="text-slate-500">{formatTime(sig.generatedAt)}</span>
                       <span>&bull;</span>
-                      <span className="text-emerald-400/90">
+                      <span className="text-slate-300">
                         {sig.direction === 'WAIT'
                           ? 'WAIT (No trade)'
                           : sig.strength
-                          ? `Setup strength (not a win probability): ${sig.strength}`
+                          ? `Strength: ${sig.strength}`
                           : 'Recorded'}
                       </span>
                     </div>
                   </div>
                 </div>
 
-                {/* 2. Entry Strike & Target */}
-                <div className="flex items-center gap-4 text-xs">
+                {/* 2. Entry Strike & Target / Settlement */}
+                <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
                   <div>
-                    <span className="text-[10px] text-slate-500 block uppercase">Entry Strike</span>
-                    <span className="font-bold text-slate-100">{sig.entryPrice.toFixed(activeAsset.decimals)}</span>
+                    <span className="text-[10px] text-slate-500 block uppercase">Entry</span>
+                    <span className="font-bold text-slate-100">{sig.entryPrice.toFixed(rowSpec.decimals)}</span>
                   </div>
                   {sig.targetPrice && (
                     <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Target Strike</span>
-                      <span className="font-bold text-amber-300/90">{sig.targetPrice.toFixed(activeAsset.decimals)}</span>
+                      <span className="text-[10px] text-slate-500 block uppercase">Target</span>
+                      <span className="font-bold text-amber-300/90">{sig.targetPrice.toFixed(rowSpec.decimals)}</span>
+                    </div>
+                  )}
+                  {typeof sig.settlementPrice === 'number' && Number.isFinite(sig.settlementPrice) && (
+                    <div>
+                      <span className="text-[10px] text-slate-500 block uppercase">Exit</span>
+                      <span className="font-bold text-slate-200">{sig.settlementPrice.toFixed(rowSpec.decimals)}</span>
                     </div>
                   )}
                 </div>
@@ -314,10 +345,9 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
                   {renderSparkline(sig.sparkline, sig.entryPrice, sig.direction, sig.outcome)}
                 </div>
 
-                {/* 4. Outcome Badge & Controls */}
-                <div className="flex items-center gap-2 shrink-0">
+                {/* 4. Server-Verified Outcome Badge (read-only) */}
+                <div className="flex items-center gap-2 shrink-0 tabular-nums">
                   {(() => {
-                    const rowSpec = resolveAssetPipSpec({ symbol: sig.asset, name: sig.asset });
                     const rowUnit = rowSpec.distanceUnit;
                     const unitWord = typeof sig.pipDiff === 'number' ? formatDistanceUnitWord(sig.pipDiff, rowUnit) : rowUnit;
                     const diffLabel =
@@ -326,66 +356,71 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
                           ? `${sig.pipDiff > 0 ? '+' : ''}${(sig.pipDiff * rowSpec.pipSize).toFixed(rowSpec.decimals)}`
                           : `${sig.pipDiff > 0 ? '+' : ''}${sig.pipDiff} ${unitWord}`
                         : '';
+                    const rLabel =
+                      typeof sig.rMultiple === 'number' && Number.isFinite(sig.rMultiple)
+                        ? `${sig.rMultiple >= 0 ? '+' : ''}${sig.rMultiple.toFixed(2)}R`
+                        : '';
+
+                    if (sig.integrityFlagged) {
+                      return (
+                        <div
+                          title="Entry price deviated > 0.3 ATR from Deriv market price; excluded from stats"
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-300 text-[11px] font-bold"
+                        >
+                          <span>FLAGGED (EXCLUDED)</span>
+                        </div>
+                      );
+                    }
                     if (isWin) {
                       return (
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-black shadow-sm">
+                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-black">
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
                           </svg>
                           <span>WON</span>
-                          {diffLabel && (
-                            <span className="text-[10px] opacity-80">({diffLabel})</span>
+                          {(rLabel || diffLabel) && (
+                            <span className="text-[10px] opacity-85">({rLabel || diffLabel})</span>
                           )}
+                        </div>
+                      );
+                    }
+                    if (isDraw) {
+                      return (
+                        <div
+                          title="Settlement price matched entry price. Ties settle as DRAW and count as a loss."
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 border border-rose-500/30 text-rose-300 text-xs font-bold"
+                        >
+                          <span>DRAW (LOSS)</span>
                         </div>
                       );
                     }
                     if (isLoss) {
                       return (
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-black shadow-sm">
+                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-black">
                           <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M6 18L18 6M6 6l12 12" />
                           </svg>
                           <span>LOST</span>
-                          {diffLabel && (
-                            <span className="text-[10px] opacity-80">({diffLabel})</span>
+                          {(rLabel || diffLabel) && (
+                            <span className="text-[10px] opacity-85">({rLabel || diffLabel})</span>
                           )}
                         </div>
                       );
                     }
                     if (isInTrade) {
                       return (
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 text-xs font-bold animate-pulse">
-                          <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
+                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold">
                           <span>IN TRADE</span>
                         </div>
                       );
                     }
                     return (
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10px] px-2 py-1 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                          PENDING
-                        </span>
-                        {onUpdateOutcome && (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              title="Log Win"
-                              onClick={() => onUpdateOutcome(sig.id, 'WIN')}
-                              className="px-2 py-1 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 rounded text-[10px] font-bold transition border border-emerald-500/30 cursor-pointer"
-                            >
-                              +W
-                            </button>
-                            <button
-                              type="button"
-                              title="Log Loss"
-                              onClick={() => onUpdateOutcome(sig.id, 'LOSS')}
-                              className="px-2 py-1 bg-rose-500/20 hover:bg-rose-500/30 text-rose-400 rounded text-[10px] font-bold transition border border-rose-500/30 cursor-pointer"
-                            >
-                              +L
-                            </button>
-                          </div>
-                        )}
-                      </div>
+                      <span
+                        title="Evaluated objectively on the server from Deriv feed at expiry or TP1/SL"
+                        className="text-[10px] px-2.5 py-1 rounded bg-slate-800 text-slate-300 border border-slate-700"
+                      >
+                        PENDING &bull; Server settles
+                      </span>
                     );
                   })()}
                 </div>
@@ -399,7 +434,7 @@ export function SignalHistory({ signals, activeAsset, onUpdateOutcome }: SignalH
               <button
                 type="button"
                 onClick={() => setVisibleCount((prev) => prev + 10)}
-                className="px-4 py-2 bg-slate-800 hover:bg-slate-750 text-slate-200 rounded-xl text-xs font-bold transition border border-slate-700"
+                className="min-h-[44px] px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-bold transition border border-slate-700 cursor-pointer"
               >
                 Load More ({filteredList.length - visibleCount} remaining)
               </button>
