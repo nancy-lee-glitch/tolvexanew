@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NowPaymentsPayment, SiteSettings, UserProfile } from '../types.ts';
 import {
   buildReceiptData,
@@ -15,6 +15,7 @@ import {
 } from '../utils/siteConfigManager.ts';
 import { redeemVipKeyWithSupabase } from '../utils/supabaseClient.ts';
 import { useBrand } from '../utils/brand.ts';
+import { useFocusTrap } from '../utils/useFocusTrap.ts';
 
 export interface BillingPageProps {
   user: UserProfile | null;
@@ -92,6 +93,11 @@ export function BillingPage({
   const receiptData = useMemo<ReceiptData | null>(
     () => (receiptOrder ? buildReceiptData(receiptOrder) : null),
     [receiptOrder]
+  );
+
+  const receiptDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(Boolean(receiptData), receiptDialogRef, () =>
+    setReceiptOrder(null)
   );
 
   const handleRedeemCode = async (e: React.FormEvent) => {
@@ -565,19 +571,26 @@ export function BillingPage({
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Order receipt"
+          aria-labelledby="billing-receipt-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4"
         >
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+          <div
+            ref={receiptDialogRef}
+            tabIndex={-1}
+            className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl focus:outline-none"
+          >
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div>
                 <div className="text-xs font-mono text-slate-400 uppercase">{siteName} Receipt</div>
-                <div className="text-lg font-bold text-white">{receiptData.packageName}</div>
+                <h2 id="billing-receipt-title" className="text-lg font-bold text-white">
+                  {receiptData.packageName}
+                </h2>
               </div>
               <button
                 type="button"
+                aria-label="Close receipt modal"
                 onClick={() => setReceiptOrder(null)}
-                className="min-h-[44px] px-3 text-slate-400 hover:text-white cursor-pointer"
+                className="min-h-[44px] px-3 text-slate-300 hover:text-white cursor-pointer"
               >
                 Close
               </button>

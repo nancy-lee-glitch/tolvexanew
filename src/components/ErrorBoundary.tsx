@@ -1,5 +1,6 @@
 import React, { type ReactNode } from 'react';
 import { getBrandSnapshot } from '../utils/brand.ts';
+import { captureFrontendException } from '../utils/monitoring.ts';
 
 interface Props {
   children: ReactNode;
@@ -34,6 +35,10 @@ export class ErrorBoundary extends React.Component<Props, State> {
     const { siteName } = getBrandSnapshot();
     const label = this.props.panelName || this.props.fallbackTitle || 'Component';
     console.error(`[${siteName} Error Boundary: ${label}]`, error, errorInfo);
+    captureFrontendException(error, {
+      panelName: label,
+      componentStack: errorInfo?.componentStack || undefined,
+    });
     if (errorInfo?.componentStack) {
       this.setState({ componentStack: errorInfo.componentStack });
     }

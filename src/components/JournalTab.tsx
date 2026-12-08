@@ -578,11 +578,11 @@ export function JournalTab({
         <h3 className="text-sm font-bold text-white">Your Recorded Trades</h3>
 
         {loading && (
-          <p className="font-sans text-xs text-slate-400">Loading your journal entries...</p>
+          <p className="font-sans text-sm text-slate-400">Loading your journal entries...</p>
         )}
 
         {!loading && entries.length === 0 && (
-          <p className="font-sans text-xs text-slate-400">
+          <p className="font-sans text-sm text-slate-400">
             No journal entries saved yet. Add your first closed trade above.
           </p>
         )}
@@ -597,7 +597,7 @@ export function JournalTab({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-white">{row.asset}</span>
                   <span className="text-slate-400">&middot; {row.platform}</span>
-                  <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-200 text-xs font-bold">
                     {row.direction}
                   </span>
                   <span
@@ -616,7 +616,7 @@ export function JournalTab({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-slate-500 tabular-nums">
+                  <span className="text-slate-400 tabular-nums">
                     {row.created_at.slice(0, 10)}
                   </span>
                   <button

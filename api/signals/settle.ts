@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { authenticateRequest } from '../_lib/auth.js';
 import { checkRateLimit } from '../_lib/rateLimit.js';
+import { captureApiError, recordCronRun } from '../_lib/sentry.js';
 import {
   MT5_TIMEOUT_SECONDS,
   evaluateEntryIntegrity,
@@ -715,23 +716,42 @@ export function createSettleHandler(overrideDeps?: {
       rows = Array.isArray(data) ? data : [];
     }
 
+    const startedAt = Date.now();
     const results: SettlementItemSummary[] = [];
-    for (const row of rows) {
-      const summary = await settleSingleSignalRecord(row, {
-        supabase,
-        derivFetcher,
-        nowSec: overrideDeps?.nowSec,
+    try {
+      for (const row of rows) {
+        const summary = await settleSingleSignalRecord(row, {
+          supabase,
+          derivFetcher,
+          nowSec: overrideDeps?.nowSec,
+        });
+        results.push(summary);
+      }
+      const settledCount = results.filter((r) => r.status === 'SETTLED').length;
+      if (isCron && !overrideDeps?.getAdmin) {
+        await recordCronRun('signals_settle', 'OK', Date.now() - startedAt, {
+          processed: results.length,
+          settledCount,
+        });
+      }
+      return res.status(200).json({
+        ok: true,
+        mode: isCron ? 'cron_sweep' : 'user_trigger',
+        processed: results.length,
+        settledCount,
+        results,
       });
-      results.push(summary);
+    } catch (err: any) {
+      if (!overrideDeps?.getAdmin) {
+        await captureApiError(err, { source: isCron ? 'cron' : 'api', route: '/api/signals/settle' });
+        if (isCron) {
+          await recordCronRun('signals_settle', 'ERROR', Date.now() - startedAt, {
+            error: err?.message || 'Settlement failure',
+          });
+        }
+      }
+      return res.status(500).json({ ok: false, error: 'Signal settlement failed.' });
     }
-
-    return res.status(200).json({
-      ok: true,
-      mode: isCron ? 'cron_sweep' : 'user_trigger',
-      processed: results.length,
-      settledCount: results.filter((r) => r.status === 'SETTLED').length,
-      results,
-    });
   };
 }
 

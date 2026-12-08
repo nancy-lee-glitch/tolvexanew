@@ -3,6 +3,7 @@ import WebSocket from 'ws';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { authenticateRequest } from '../_lib/auth.js';
 import { checkRateLimit } from '../_lib/rateLimit.js';
+import { recordCronRun } from '../_lib/sentry.js';
 
 /**
  * api/history/refresh.ts — Persistent multi-timeframe candle cache refresher.
@@ -501,6 +502,14 @@ export default async function handler(req: any, res: any) {
     }
 
     refreshedTfs.push(cfg.tf);
+  }
+
+  if (isCron) {
+    await recordCronRun('history_refresh', 'OK', 0, {
+      symbol,
+      tf: normalizedTf,
+      upserted: totalUpserted,
+    });
   }
 
   return res.status(200).json({

@@ -33,6 +33,15 @@ function apiDevMiddleware(): Plugin {
         else if (pathname === '/api/payments/direct') routeFile = './api/payments/direct.ts';
         else if (pathname === '/api/payments/ipn') routeFile = './api/payments/ipn.ts';
         else if (pathname === '/api/payments/status') routeFile = './api/payments/status.ts';
+        else if (pathname === '/api/health') routeFile = './api/health.ts';
+        else if (pathname === '/api/admin/health') routeFile = './api/admin/health.ts';
+        else if (pathname === '/api/alerts') routeFile = './api/alerts/index.ts';
+        else if (pathname === '/api/alerts/evaluate') routeFile = './api/alerts/evaluate.ts';
+        else if (pathname === '/api/push/subscribe') routeFile = './api/push/subscribe.ts';
+        else if (pathname === '/api/cron/emails') routeFile = './api/cron/emails.ts';
+        else if (pathname === '/api/account/export') routeFile = './api/account/export.ts';
+        else if (pathname === '/api/account/delete') routeFile = './api/account/delete.ts';
+        else if (pathname === '/api/history/refresh') routeFile = './api/history/refresh.ts';
 
         if (routeFile) {
           try {
@@ -160,6 +169,9 @@ export default defineConfig(() => {
     },
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client'],
+    },
+    build: {
+      sourcemap: 'hidden' as const,
     },
     server: {
       port: 3000,

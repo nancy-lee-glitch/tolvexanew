@@ -906,8 +906,7 @@ export function LiveChart({
       }
 
       setUseFallbackCanvas(false);
-    } catch (err) {
-      console.warn('[LiveChart init warning, activating resilient fallback]', err);
+    } catch {
       setUseFallbackCanvas(true);
       const ticks = getOrInitializeTimestampedTicks(targetSymbol);
       seriesDataTimesRef.current = ticks.map((t) => t.time);

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import type { AssetConfig, FeedHealthStatus } from '../types.ts';
 import { ASSETS } from './LiveTicker.tsx';
 import {
@@ -8,6 +8,7 @@ import {
 import { getOrFetchCandles } from '../services/candleStore.ts';
 import { fetchUpcomingMarketEvents } from '../utils/supabaseClient.ts';
 import { getConditionsConfig } from '../utils/siteConfigManager.ts';
+import { useFocusTrap } from '../utils/useFocusTrap.ts';
 import type { ConditionsConfig, ConditionsUserState } from '../utils/conditions.ts';
 import {
   MARKET_RADAR_DISCLAIMER,
@@ -90,6 +91,8 @@ export function VipSafeRadarModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const radarDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(isOpen, radarDialogRef, onClose);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -207,22 +210,26 @@ export function VipSafeRadarModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Market Radar"
+      aria-labelledby="market-radar-title"
       data-testid="market-radar-modal"
       className="fixed inset-0 z-50 flex items-center justify-center p-0 sm:p-4 bg-slate-950/90 backdrop-blur-md animate-in fade-in duration-200"
     >
-      <div className="bg-slate-900 border-0 sm:border sm:border-slate-800 rounded-none sm:rounded-3xl w-full max-w-5xl h-full sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div
+        ref={radarDialogRef}
+        tabIndex={-1}
+        className="bg-slate-900 border-0 sm:border sm:border-slate-800 rounded-none sm:rounded-3xl w-full max-w-5xl h-full sm:h-auto sm:max-h-[92vh] flex flex-col shadow-2xl overflow-hidden focus:outline-none"
+      >
         {/* Header */}
         <div className="p-3 sm:p-5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-950/70">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
               </svg>
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-lg font-black font-mono text-white truncate">
+                <h2 id="market-radar-title" className="text-sm sm:text-lg font-black font-mono text-white truncate">
                   Market Radar
                 </h2>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30 font-bold">
@@ -281,7 +288,11 @@ export function VipSafeRadarModal({
 
         {/* Category & Search Toolbar */}
         <div className="px-3 sm:px-5 py-2.5 bg-slate-950/50 border-b border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-mono overflow-x-auto py-0.5 shrink-0">
+          <div
+            role="tablist"
+            aria-label="Radar market categories"
+            className="flex items-center gap-1.5 text-xs font-mono overflow-x-auto py-0.5 shrink-0"
+          >
             {(
               [
                 { id: 'ALL', label: 'All' },
@@ -295,8 +306,10 @@ export function VipSafeRadarModal({
               <button
                 key={cat.id}
                 type="button"
+                role="tab"
+                aria-selected={selectedCategory === cat.id}
                 onClick={() => setSelectedCategory(cat.id)}
-                className={`px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition cursor-pointer ${
+                className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl font-bold whitespace-nowrap transition cursor-pointer ${
                   selectedCategory === cat.id
                     ? 'bg-emerald-500 text-slate-950'
                     : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -308,11 +321,12 @@ export function VipSafeRadarModal({
           </div>
 
           <input
-            type="text"
+            type="search"
+            aria-label="Search radar instruments"
             placeholder="Search asset or symbol..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="px-3 py-1.5 text-xs font-mono bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 w-full sm:w-56"
+            className="min-h-[44px] sm:min-h-[36px] px-3 py-1.5 text-xs font-mono bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 w-full sm:w-56"
           />
         </div>
 

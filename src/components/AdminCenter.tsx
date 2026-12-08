@@ -80,6 +80,7 @@ import {
   saveMaintenanceBanner,
 } from '../utils/siteConfigManager.ts';
 import { AdminMoneyTab } from './AdminMoneyTab.tsx';
+import { AdminHealthTab } from './AdminHealthTab.tsx';
 
 export interface AdminCenterProps {
   user?: UserProfile | null;
@@ -104,7 +105,7 @@ export function AdminCenter({
   onlineUsers = 1,
 }: AdminCenterProps) {
   const [activeTab, setActiveTab] = useState<
-    'users' | 'vip_codes' | 'money' | 'pricing' | 'branding' | 'nowpayments' | 'broker' | 'blog' | 'abuse'
+    'users' | 'vip_codes' | 'money' | 'pricing' | 'branding' | 'nowpayments' | 'broker' | 'blog' | 'abuse' | 'health'
   >('users');
 
 
@@ -174,8 +175,8 @@ export function AdminCenter({
     try {
       const data = await fetchAdminUsers();
       setUsersList(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.warn('Failed to load users', e);
+    } catch {
+      // Handled by empty list state
     } finally {
       setUsersLoading(false);
     }
@@ -355,8 +356,8 @@ export function AdminCenter({
           },
         ]));
       }
-    } catch (e) {
-      console.warn('Failed to load VIP codes', e);
+    } catch {
+      // Handled by empty list state
     } finally {
       setVipCodesLoading(false);
     }
@@ -472,8 +473,8 @@ export function AdminCenter({
         setMoneyDirectRaw(moneyRes.directOrders);
         setMoneyGatewayRaw(moneyRes.gatewayOrders);
       }
-    } catch (e) {
-      console.warn('Failed to load direct wallet orders', e);
+    } catch {
+      // Handled by empty orders state
     } finally {
       setOrdersLoading(false);
     }
@@ -486,8 +487,8 @@ export function AdminCenter({
       if (res.ok) {
         setAuditLogs(res.logs);
       }
-    } catch (e) {
-      console.warn('Failed to load audit logs', e);
+    } catch {
+      // Handled by empty logs state
     } finally {
       setAuditLoading(false);
     }
@@ -606,8 +607,8 @@ export function AdminCenter({
     try {
       const list = await fetchRemoteBrokerPlatforms();
       setBrokerPlatforms(list);
-    } catch (e) {
-      console.warn('Failed to load broker platforms', e);
+    } catch {
+      // Handled by local platform fallback
     }
   };
 
@@ -641,8 +642,8 @@ export function AdminCenter({
       if (Array.isArray(list) && list.length > 0) {
         setPackagesList(list);
       }
-    } catch (e) {
-      console.warn('Failed to fetch pricing packages', e);
+    } catch {
+      // Handled by local package fallback
     }
   };
 
@@ -1366,6 +1367,7 @@ export function AdminCenter({
           { id: 'branding', label: '🎨 Site Branding' },
           { id: 'blog', label: '📰 Blog CMS' },
           { id: 'abuse', label: '🛡️ IP Guard' },
+          { id: 'health', label: '🏥 System Health' },
         ].map((t) => (
           <button
             key={t.id}
@@ -3282,17 +3284,13 @@ export function AdminCenter({
                   onChange={(e) =>
                     setMaintenanceBanner((prev) => ({
                       ...prev,
-                      severity:
-                        e.target.value === 'warning' || e.target.value === 'critical'
-                          ? e.target.value
-                          : 'info',
+                      severity: e.target.value === 'info' ? 'info' : 'warning',
                     }))
                   }
                   className="w-full min-h-[44px] bg-slate-900 border border-slate-700 rounded-xl py-2 px-3 text-xs text-white font-bold focus:border-amber-500 focus:outline-none"
                 >
                   <option value="info">Info (notice)</option>
-                  <option value="warning">Warning (scheduled window)</option>
-                  <option value="critical">Critical (degraded service)</option>
+                  <option value="warning">Warning (scheduled maintenance)</option>
                 </select>
               </div>
 
@@ -3695,6 +3693,11 @@ export function AdminCenter({
           </div>
         </div>
       )}
+
+      {/* ========================================================================= */}
+      {/* TAB 8: SYSTEM HEALTH & LAUNCH TELEMETRY                                   */}
+      {/* ========================================================================= */}
+      {activeTab === 'health' && <AdminHealthTab />}
     </div>
   );
 }

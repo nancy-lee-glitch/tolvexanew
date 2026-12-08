@@ -1,129 +1,4 @@
-import type {export const MAINTENANCE_BANNER_KEY = 'maintenance_banner';
-export const DEFAULT_MAINTENANCE_BANNER: MaintenanceBannerConfig = {
-  enabled: false,
-  message: '',
-  severity: 'warning',
-};
-const STORAGE_KEY_MAINTENANCE_BANNER = 'tickvere_maintenance_banner';
-
-export function normalizeMaintenanceBanner(
-  raw: unknown
-): MaintenanceBannerConfig {
-  if (!raw || typeof raw !== 'object') {
-    return { ...DEFAULT_MAINTENANCE_BANNER };
-  }
-  const src = raw as Record<string, unknown>;
-  const enabled = Boolean(src.enabled);
-  const message =
-    typeof src.message === 'string' ? src.message.trim().slice(0, 280) : '';
-  const severity: 'info' | 'warning' = src.severity === 'info' ? 'info' : 'warning';
-  return { enabled, message, severity };
-}
-
-export function getMaintenanceBanner(): MaintenanceBannerConfig {
-  if (typeof localStorage === 'undefined') {
-    return { ...DEFAULT_MAINTENANCE_BANNER };
-  }
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY_MAINTENANCE_BANNER);
-    if (raw) {
-      return normalizeMaintenanceBanner(JSON.parse(raw));
-    }
-  } catch {}
-  return { ...DEFAULT_MAINTENANCE_BANNER };
-}
-
-function broadcastMaintenanceBannerChanged(cfg: MaintenanceBannerConfig) {
-  if (
-    typeof window !== 'undefined' &&
-    typeof window.dispatchEvent === 'function' &&
-    typeof CustomEvent === 'function'
-  ) {
-    window.dispatchEvent(
-      new CustomEvent('tickvere_maintenance_banner_changed', { detail: cfg })
-    );
-  }
-}
-
-export async function fetchRemoteMaintenanceBanner(): Promise<MaintenanceBannerConfig> {
-  let banner = getMaintenanceBanner();
-
-  const supabase = getSupabaseClient();
-  if (supabase) {
-    try {
-      const { data, error } = await supabase
-        .from('app_settings')
-        .select('value')
-        .eq('key', MAINTENANCE_BANNER_KEY)
-        .maybeSingle();
-      if (!error && data?.value) {
-        banner = normalizeMaintenanceBanner(data.value);
-        if (typeof localStorage !== 'undefined') {
-          try {
-            localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(banner));
-          } catch {}
-        }
-        broadcastMaintenanceBannerChanged(banner);
-        return banner;
-      }
-    } catch {}
-  }
-
-  try {
-    const res = await fetch('/api/admin/settings');
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.settings?.maintenance_banner) {
-        banner = normalizeMaintenanceBanner(data.settings.maintenance_banner);
-        if (typeof localStorage !== 'undefined') {
-          try {
-            localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(banner));
-          } catch {}
-        }
-        broadcastMaintenanceBannerChanged(banner);
-        return banner;
-      }
-    }
-  } catch {}
-
-  return banner;
-}
-
-export async function saveMaintenanceBanner(
-  nextBanner: MaintenanceBannerConfig
-): Promise<{ ok: boolean; status?: number; error?: string; banner: MaintenanceBannerConfig }> {
-  const normalized = normalizeMaintenanceBanner(nextBanner);
-  try {
-    const headers = await getFreshAuthHeaders();
-    const res = await fetch('/api/admin/settings', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ key: MAINTENANCE_BANNER_KEY, value: normalized }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok || data?.ok === false) {
-      return {
-        ok: false,
-        status: res.status,
-        error: data?.error || `Failed to save maintenance banner (HTTP ${res.status}).`,
-        banner: normalized,
-      };
-    }
-    if (typeof localStorage !== 'undefined') {
-      try {
-        localStorage.setItem(STORAGE_KEY_MAINTENANCE_BANNER, JSON.stringify(normalized));
-      } catch {}
-    }
-    broadcastMaintenanceBannerChanged(normalized);
-    return { ok: true, status: res.status, banner: normalized };
-  } catch (err: any) {
-    return {
-      ok: false,
-      error: err?.message || 'Network error saving maintenance banner.',
-      banner: normalized,
-    };
-  }
-}
+import type {
   SiteSettings,
   NowPaymentsConfig,
   NowPaymentsPayment,
@@ -419,7 +294,7 @@ export function applyDocumentBranding(settings: SiteSettings) {
   if (typeof document === 'undefined') return;
 
   // Title (avoid clobbering per-page SEO title once route meta manager takes over)
-  if (settings.siteName && document.documentElement.dataset.seoManaged !== 'true') {
+  if (settings.siteName && document.documentElement?.dataset?.seoManaged !== 'true') {
     document.title = `${settings.siteName} – ${settings.siteTagline || DEFAULT_SITE_SETTINGS.siteTagline}`;
   }
 
@@ -2363,7 +2238,7 @@ export function normalizeMaintenanceBanner(
     return { ...DEFAULT_MAINTENANCE_BANNER };
   }
   const src = raw as Record<string, unknown>;
-  const enabled = Boolean(src.enabled);
+  const enabled = src.enabled === true;
   const message =
     typeof src.message === 'string' ? src.message.trim().slice(0, 280) : '';
   const severity: 'info' | 'warning' = src.severity === 'info' ? 'info' : 'warning';
@@ -2441,7 +2316,13 @@ export async function fetchRemoteMaintenanceBanner(): Promise<MaintenanceBannerC
 
 export async function saveMaintenanceBanner(
   nextBanner: MaintenanceBannerConfig
-): Promise<{ ok: boolean; status?: number; error?: string; banner: MaintenanceBannerConfig }> {
+): Promise<{
+  ok: boolean;
+  status?: number;
+  error?: string;
+  value: MaintenanceBannerConfig;
+  banner: MaintenanceBannerConfig;
+}> {
   const normalized = normalizeMaintenanceBanner(nextBanner);
   try {
     const headers = await getFreshAuthHeaders();
@@ -2456,6 +2337,7 @@ export async function saveMaintenanceBanner(
         ok: false,
         status: res.status,
         error: data?.error || `Failed to save maintenance banner (HTTP ${res.status}).`,
+        value: normalized,
         banner: normalized,
       };
     }
@@ -2465,11 +2347,12 @@ export async function saveMaintenanceBanner(
       } catch {}
     }
     broadcastMaintenanceBannerChanged(normalized);
-    return { ok: true, status: res.status, banner: normalized };
+    return { ok: true, status: res.status, value: normalized, banner: normalized };
   } catch (err: any) {
     return {
       ok: false,
       error: err?.message || 'Network error saving maintenance banner.',
+      value: normalized,
       banner: normalized,
     };
   }

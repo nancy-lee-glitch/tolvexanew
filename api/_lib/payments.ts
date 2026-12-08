@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import { z } from 'zod';
 import { getSupabaseAdmin } from './supabaseAdmin.js';
+import { isSmtpConfigured, sendPaymentReceivedEmail } from './email.js';
 
 export interface NowPaymentsEnvConfig {
   apiKey: string;
@@ -531,6 +532,31 @@ export async function processIpnWebhook(params: {
         statusCode: 500,
         body: { ok: false, error: fulfill.error || 'Order fulfillment failed.' },
       };
+    }
+    if (!fulfill.already_processed && isSmtpConfigured()) {
+      void (async () => {
+        try {
+          const supabase = getSupabaseAdmin();
+          const { data: usr } = await supabase
+            .from('users')
+            .select('email, username')
+            .eq('id', order.user_id)
+            .maybeSingle();
+          if (usr?.email) {
+            await sendPaymentReceivedEmail({
+              userId: order.user_id,
+              email: usr.email,
+              username: usr.username,
+              orderId: order.order_id || paymentId,
+              packageName: order.package_type || 'Package',
+              amountUsd: order.price_amount,
+              benefitSummary: 'Credits or 30-day VIP access added to your account.',
+            });
+          }
+        } catch {
+          // Non-blocking email error
+        }
+      })();
     }
     return {
       statusCode: 200,

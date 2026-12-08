@@ -1,6 +1,7 @@
 import { requireAdmin } from '../_lib/auth.js';
 import { getSupabaseAdmin } from '../_lib/supabaseAdmin.js';
 import { logAdminAudit } from '../_lib/audit.js';
+import { isSmtpConfigured, sendPaymentReceivedEmail } from '../_lib/email.js';
 
 export default async function handler(req: any, res: any) {
   const admin = await requireAdmin(req, res);
@@ -91,6 +92,26 @@ export default async function handler(req: any, res: any) {
         await logAdminAudit(admin.userId, 'APPROVE_GATEWAY_ORDER', 'payment_orders', cleanPid, {
           notes: notes || 'Admin approved partially paid / pending gateway order',
         });
+        if (!fulfillResult.already_processed && isSmtpConfigured()) {
+          void (async () => {
+            const { data: usr } = await supabase
+              .from('users')
+              .select('email, username')
+              .eq('id', gwOrder.user_id)
+              .maybeSingle();
+            if (usr?.email) {
+              await sendPaymentReceivedEmail({
+                userId: gwOrder.user_id,
+                email: usr.email,
+                username: usr.username,
+                orderId: gwOrder.order_id || cleanPid,
+                packageName: gwOrder.package_type || 'Package',
+                amountUsd: gwOrder.price_amount,
+                benefitSummary: 'Credits or 30-day VIP access added to your account.',
+              });
+            }
+          })().catch(() => {});
+        }
         return res.json({
           ok: true,
           message: `Gateway payment ${cleanPid} verified and fulfilled.`,
@@ -161,6 +182,37 @@ export default async function handler(req: any, res: any) {
         .select('*')
         .eq('id', order.id)
         .maybeSingle();
+
+      if (!fulfillResult.already_processed && isSmtpConfigured()) {
+        void (async () => {
+          const [{ data: usr }, { data: pkg }] = await Promise.all([
+            supabase.from('users').select('email, username').eq('id', order.user_id).maybeSingle(),
+            supabase
+              .from('pricing_packages')
+              .select('name, credits_amount, bonus_credits, type, duration_days')
+              .eq('id', order.package_id)
+              .maybeSingle(),
+          ]);
+          if (usr?.email) {
+            const totalCredits = Number(pkg?.credits_amount || 0) + Number(pkg?.bonus_credits || 0);
+            const summary =
+              pkg?.type === 'VIP_30_DAY'
+                ? `+${pkg?.duration_days || 30} days of VIP utility access`
+                : pkg?.type === 'BUNDLE'
+                ? `+${totalCredits} Scanner Credits and +${pkg?.duration_days || 30} days VIP`
+                : `+${totalCredits} Scanner Credits`;
+            await sendPaymentReceivedEmail({
+              userId: order.user_id,
+              email: usr.email,
+              username: usr.username,
+              orderId: `direct_${order.id}`,
+              packageName: pkg?.name || 'Direct Wallet Order',
+              amountUsd: order.amount,
+              benefitSummary: summary,
+            });
+          }
+        })().catch(() => {});
+      }
 
       return res.json({
         ok: true,

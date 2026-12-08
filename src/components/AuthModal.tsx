@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { UserProfile, AuthModalMode, UserTradingProfile } from '../types.ts';
 import {
   DEFAULT_USER_TRADING_PROFILE,
@@ -12,8 +12,10 @@ import {
   sendPasswordResetEmail,
   updateUserPassword,
 } from '../utils/supabaseClient.ts';
-import { DEFAULT_BROKERS_SETTINGS, getBrokersSettings } from '../utils/siteConfigManager.ts';
+import { DEFAULT_BROKERS_SETTINGS, getBrokersSettings, getAuthHeaders } from '../utils/siteConfigManager.ts';
+import { getBrandSnapshot } from '../utils/brand.ts';
 import { DERIV_SESSION_TOKEN_KEY } from '../services/derivFeed.ts';
+import { useFocusTrap } from '../utils/useFocusTrap.ts';
 
 interface AuthModalProps {
   mode: AuthModalMode;
@@ -91,6 +93,8 @@ export function AuthModal({
   const [turnstileToken, setTurnstileToken] = useState('');
   const [emailConfirmationRequired, setEmailConfirmationRequired] = useState(false);
   const turnstileContainerRef = React.useRef<HTMLDivElement>(null);
+  const authDialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(true, authDialogRef, onClose);
 
   // MT5 Risk & Account Profile state
   const [acctCurrency, setAcctCurrency] = useState<UserTradingProfile['accountCurrency']>(
@@ -114,6 +118,12 @@ export function AuthModal({
   const [overrideSymInput, setOverrideSymInput] = useState<string>('XAU/USD');
   const [overrideSizeInput, setOverrideSizeInput] = useState<string>('');
   const [savingProfile, setSavingProfile] = useState(false);
+
+  // Data Rights (Export / Delete Account)
+  const [exportingData, setExportingData] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   React.useEffect(() => {
     if (!user || currentMode !== 'profile') return;
@@ -158,8 +168,8 @@ export function AuthModal({
             'expired-callback': () => setTurnstileToken(''),
             'error-callback': () => setTurnstileToken(''),
           });
-        } catch (e) {
-          console.warn('[Turnstile render error]', e);
+        } catch {
+          // Turnstile optional widget error ignored
         }
       }
     };
@@ -185,8 +195,8 @@ export function AuthModal({
       if (widgetId && typeof window !== 'undefined' && (window as any).turnstile) {
         try {
           (window as any).turnstile.remove(widgetId);
-        } catch (err) {
-          console.warn('[Turnstile cleanup warning]', err);
+        } catch {
+          // Turnstile cleanup warning ignored
         }
       }
     };
@@ -327,7 +337,6 @@ export function AuthModal({
     try {
       await signOutSupabase();
     } catch (err: any) {
-      console.warn('[SignOut Warning]', err);
       setErrorMessage(err?.message || 'Warning: Failed to invalidate session on server. Local session cleared.');
     }
 
@@ -480,16 +489,99 @@ export function AuthModal({
     }
   };
 
+  const handleExportMyData = async () => {
+    if (!user) return;
+    setExportingData(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const res = await fetch('/api/account/export?download=1', {
+        method: 'GET',
+        headers: getAuthHeaders(),
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        setErrorMessage(errJson.error || 'Could not export account data.');
+        return;
+      }
+      const dataText = await res.text();
+      const blob = new Blob([dataText], { type: 'application/json;charset=utf-8' });
+      const brandSlug =
+        getBrandSnapshot()
+          .siteName.toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') || 'trader';
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${brandSlug}-account-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      setSuccessMessage('Account export downloaded as JSON.');
+    } catch {
+      setErrorMessage('Network error exporting account data.');
+    } finally {
+      setExportingData(false);
+    }
+  };
+
+  const handleDeleteMyAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || deleteConfirmText.trim() !== 'DELETE') {
+      setErrorMessage('Type DELETE to permanently delete your account.');
+      return;
+    }
+    setDeletingAccount(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const res = await fetch('/api/account/delete', {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ confirmText: deleteConfirmText.trim() }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) {
+        setErrorMessage(json.error || 'Could not delete account.');
+        return;
+      }
+      await signOutSupabase().catch(() => {});
+      try {
+        sessionStorage.removeItem(DERIV_SESSION_TOKEN_KEY);
+      } catch {
+        // ignore
+      }
+      onUserUpdated(null);
+      onClose();
+    } catch {
+      setErrorMessage('Network error deleting account.');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/80 backdrop-blur-md overflow-y-auto">
-      <div className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 my-auto relative max-h-[92vh] overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="auth-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-950/80 backdrop-blur-md overflow-y-auto"
+    >
+      <div
+        ref={authDialogRef}
+        tabIndex={-1}
+        className="w-full max-w-md bg-slate-900 border border-slate-800 rounded-3xl p-5 sm:p-6 shadow-2xl space-y-5 my-auto relative max-h-[92vh] overflow-y-auto focus:outline-none"
+      >
         {/* Close Button */}
         <button
           type="button"
+          aria-label="Close modal"
           onClick={onClose}
-          className="absolute top-4 right-4 text-slate-400 hover:text-white p-1.5 rounded-xl hover:bg-slate-800 transition"
+          className="absolute top-4 right-4 text-slate-400 hover:text-white p-2 rounded-xl hover:bg-slate-800 transition cursor-pointer"
         >
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
@@ -497,19 +589,19 @@ export function AuthModal({
         {/* Modal Header */}
         <div className="flex items-center gap-3 border-b border-slate-800/80 pb-3">
           <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-slate-950 font-black shadow-lg shadow-emerald-500/20">
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
             </svg>
           </div>
           <div>
-            <h3 className="text-base font-bold text-white font-mono uppercase tracking-wide">
+            <h2 id="auth-modal-title" className="text-base font-bold text-white font-mono uppercase tracking-wide">
               {currentMode === 'register' && 'Create Trader Account'}
               {currentMode === 'login' && 'Sign In to Cockpit'}
-              {currentMode === 'profile' && 'Trader Citadel Profile'}
+              {currentMode === 'profile' && 'Trader Profile'}
               {currentMode === 'redeem-vip' && 'Redeem 30-Day VIP Pass'}
               {currentMode === 'forgot-password' && 'Reset Password'}
               {currentMode === 'reset-password' && 'Set New Password'}
-            </h3>
+            </h2>
             <div className="flex items-center gap-2 mt-0.5">
               <span className="text-[11px] font-mono text-emerald-400">
                 {currentMode === 'register' && '10 Free Starter Credits on Registration'}
@@ -605,10 +697,11 @@ export function AuthModal({
               )}
 
               <div>
-                <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+                <label htmlFor="auth-reg-username" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                   Trader Handle / Username
                 </label>
                 <input
+                  id="auth-reg-username"
                   type="text"
                   required
                   minLength={3}
@@ -621,10 +714,11 @@ export function AuthModal({
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+                <label htmlFor="auth-reg-email" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                   Email Address
                 </label>
                 <input
+                  id="auth-reg-email"
                   type="email"
                   required
                   value={email}
@@ -635,10 +729,11 @@ export function AuthModal({
               </div>
 
               <div>
-                <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+                <label htmlFor="auth-reg-password" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                   Secure Password
                 </label>
                 <input
+                  id="auth-reg-password"
                   type="password"
                   required
                   minLength={8}
@@ -676,16 +771,17 @@ export function AuthModal({
               {/* Referral / Partner Promo Code */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-mono uppercase text-slate-400 tracking-wider">
+                  <label htmlFor="auth-reg-referral" className="text-xs font-mono uppercase text-slate-300 tracking-wider">
                     Referral / Affiliate Code (Optional)
                   </label>
                   {brokersSettings.referralBonus.enabled && (
-                    <span className="text-[10px] font-mono text-amber-400 font-bold">
+                    <span className="text-xs font-mono text-amber-300 font-bold">
                       +{brokersSettings.referralBonus.extraCredits} Extra CR
                     </span>
                   )}
                 </div>
                 <input
+                  id="auth-reg-referral"
                   type="text"
                   value={referralCode}
                   onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
@@ -697,12 +793,13 @@ export function AuthModal({
               {/* VIP Activation Pass */}
               <div className="bg-slate-950/70 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <label className="text-[11px] font-mono uppercase text-amber-300 font-bold flex items-center gap-1.5">
+                  <label htmlFor="auth-reg-vip-key" className="text-xs font-mono uppercase text-amber-300 font-bold flex items-center gap-1.5">
                     <span>★ VIP Key (Optional)</span>
                   </label>
-                  <span className="text-[9px] font-mono text-slate-400">Strict 30-Day Pass</span>
+                  <span className="text-xs font-mono text-slate-400">Strict 30-Day Pass</span>
                 </div>
                 <input
+                  id="auth-reg-vip-key"
                   type="text"
                   value={vipKey}
                   onChange={(e) => setVipKey(e.target.value)}
@@ -765,10 +862,11 @@ export function AuthModal({
         {currentMode === 'login' && (
           <form onSubmit={handleLogin} className="space-y-3.5">
             <div>
-              <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+              <label htmlFor="auth-login-identity" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                 Username or Email
               </label>
               <input
+                id="auth-login-identity"
                 type="text"
                 required
                 value={identity}
@@ -780,7 +878,7 @@ export function AuthModal({
 
             <div>
               <div className="flex items-center justify-between mb-1">
-                <label className="text-[11px] font-mono uppercase text-slate-400 tracking-wider">
+                <label htmlFor="auth-login-password" className="text-xs font-mono uppercase text-slate-300 tracking-wider">
                   Password
                 </label>
                 <button
@@ -793,12 +891,13 @@ export function AuthModal({
                       setResetEmail(identity);
                     }
                   }}
-                  className="text-[11px] font-mono text-emerald-400 hover:text-emerald-300 hover:underline cursor-pointer"
+                  className="text-xs font-mono text-emerald-400 hover:text-emerald-300 hover:underline cursor-pointer"
                 >
                   Forgot password?
                 </button>
               </div>
               <input
+                id="auth-login-password"
                 type="password"
                 required
                 value={password}
@@ -845,10 +944,11 @@ export function AuthModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+              <label htmlFor="auth-reset-email" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                 Account Email Address
               </label>
               <input
+                id="auth-reset-email"
                 type="email"
                 required
                 value={resetEmail}
@@ -874,7 +974,7 @@ export function AuthModal({
                   setErrorMessage(null);
                   setSuccessMessage(null);
                 }}
-                className="text-slate-400 hover:text-white cursor-pointer"
+                className="text-slate-300 hover:text-white cursor-pointer"
               >
                 ← Back to Sign In
               </button>
@@ -898,21 +998,22 @@ export function AuthModal({
           <form onSubmit={handleUpdatePassword} className="space-y-4 font-mono">
             <div className="bg-emerald-950/30 border border-emerald-500/30 rounded-xl p-3.5 text-xs text-slate-300 space-y-1">
               <div className="text-emerald-400 font-bold flex items-center gap-1.5">
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
                 </svg>
                 <span>Set New Password</span>
               </div>
-              <p className="text-[11px] text-slate-400 leading-relaxed font-sans">
+              <p className="text-sm text-slate-300 leading-relaxed font-sans">
                 Choose a strong new password with at least 6 characters. Once saved, you can log in immediately.
               </p>
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+              <label htmlFor="auth-new-password" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                 New Password
               </label>
               <input
+                id="auth-new-password"
                 type="password"
                 required
                 minLength={6}
@@ -924,10 +1025,11 @@ export function AuthModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+              <label htmlFor="auth-confirm-password" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                 Confirm New Password
               </label>
               <input
+                id="auth-confirm-password"
                 type="password"
                 required
                 minLength={6}
@@ -1196,6 +1298,83 @@ export function AuthModal({
               </button>
             </form>
 
+            {/* Data & Privacy Rights */}
+            <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4 space-y-3">
+              <div className="border-b border-slate-800/80 pb-2">
+                <span className="text-xs font-black text-slate-200 uppercase tracking-wider">
+                  Data &amp; Privacy Rights
+                </span>
+                <p className="text-xs text-slate-400 font-sans mt-0.5">
+                  Download a copy of your profile, journal, signals, and credit ledger, or permanently delete your account.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="export-my-data-btn"
+                  onClick={handleExportMyData}
+                  disabled={exportingData}
+                  className="flex-1 min-h-[44px] py-2 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-bold rounded-xl transition disabled:opacity-50 cursor-pointer"
+                >
+                  {exportingData ? 'Preparing JSON...' : 'Export my data (JSON)'}
+                </button>
+
+                {user.role !== 'ADMIN' && (
+                  <button
+                    type="button"
+                    data-testid="open-delete-account-btn"
+                    onClick={() => {
+                      setDeleteConfirmOpen((prev) => !prev);
+                      setDeleteConfirmText('');
+                    }}
+                    className="min-h-[44px] py-2 px-3 bg-rose-950/50 hover:bg-rose-900/50 border border-rose-500/40 text-rose-300 text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    Delete my account
+                  </button>
+                )}
+              </div>
+
+              {deleteConfirmOpen && user.role !== 'ADMIN' && (
+                <form
+                  onSubmit={handleDeleteMyAccount}
+                  className="bg-rose-950/30 border border-rose-500/40 rounded-xl p-3 space-y-2.5"
+                >
+                  <p className="text-xs text-rose-200 font-sans leading-relaxed">
+                    This permanently removes your profile, journal entries, alerts, signals, and ledger records. Type <strong className="text-white font-mono">DELETE</strong> below to confirm.
+                  </p>
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder="Type DELETE"
+                    aria-label="Type DELETE to confirm permanent account deletion"
+                    className="w-full min-h-[44px] bg-slate-950 border border-rose-500/50 rounded-xl px-3 py-2 text-xs text-white font-mono focus:outline-none"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeleteConfirmOpen(false);
+                        setDeleteConfirmText('');
+                      }}
+                      className="min-h-[44px] px-3 text-xs text-slate-300 hover:text-white cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      data-testid="confirm-delete-account-btn"
+                      disabled={deletingAccount || deleteConfirmText.trim() !== 'DELETE'}
+                      className="min-h-[44px] px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold rounded-xl disabled:opacity-50 transition cursor-pointer"
+                    >
+                      {deletingAccount ? 'Deleting...' : 'Permanently Delete'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
             {/* Modal Actions */}
             <div className="flex items-center justify-between pt-2 border-t border-slate-800">
               <button
@@ -1227,10 +1406,11 @@ export function AuthModal({
             </div>
 
             <div>
-              <label className="block text-[11px] font-mono uppercase text-slate-400 tracking-wider mb-1">
+              <label htmlFor="auth-vip-redeem-code" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
                 Activation Code
               </label>
               <input
+                id="auth-vip-redeem-code"
                 type="text"
                 required
                 value={vipKey}
@@ -1252,7 +1432,7 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => setCurrentMode('profile')}
-                className="text-slate-400 hover:text-white"
+                className="text-slate-300 hover:text-white"
               >
                 ← Back to Profile
               </button>
@@ -1271,8 +1451,8 @@ export function AuthModal({
         )}
 
         {/* Disclaimer */}
-        <p className="text-[10px] text-center text-slate-500 font-mono border-t border-slate-800/60 pt-3">
-          Risk Notice: Trading digital options and Forex involves financial risk. Quantitative signals do not constitute financial advice.
+        <p className="text-sm text-center text-slate-400 font-sans border-t border-slate-800/60 pt-3">
+          Risk Notice: Trading digital options and Forex involves financial risk. Market information and experimental scans do not constitute financial advice.
         </p>
       </div>
     </div>

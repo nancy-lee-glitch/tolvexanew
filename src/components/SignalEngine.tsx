@@ -216,8 +216,8 @@ export function SignalEngine({
     try {
       const saved = localStorage.getItem('pulsetrade_selected_platform');
       if (saved) return saved;
-    } catch (err) {
-      console.warn('[SignalEngine] Failed to read selected platform preference from storage:', err);
+    } catch {
+      // Storage unavailable
     }
     return 'expert_option';
   });
@@ -305,8 +305,8 @@ export function SignalEngine({
     setSelectedPlatformId(id);
     try {
       localStorage.setItem('pulsetrade_selected_platform', id);
-    } catch (err) {
-      console.warn('[SignalEngine] Failed to save selected platform preference to storage:', err);
+    } catch {
+      // Storage unavailable
     }
     if (signal) setSignal(null);
     setIsMoreDetailsOpen(false);
@@ -323,8 +323,7 @@ export function SignalEngine({
   const [autoScanEnabled, setAutoScanEnabled] = useState<boolean>(() => {
     try {
       return localStorage.getItem('pulsetrade_auto_scan') === 'true';
-    } catch (err) {
-      console.warn('[SignalEngine] Failed to read auto_scan setting:', err);
+    } catch {
       return false;
     }
   });
@@ -607,8 +606,8 @@ export function SignalEngine({
     try {
       const saved = localStorage.getItem('pulsetrade_signal_history');
       if (saved) return JSON.parse(saved);
-    } catch (err) {
-      console.warn('[SignalEngine] Failed to read signal history from storage:', err);
+    } catch {
+      // Storage unavailable
     }
     return [];
   });
@@ -616,8 +615,8 @@ export function SignalEngine({
   useEffect(() => {
     try {
       localStorage.setItem('pulsetrade_signal_history', JSON.stringify(signalHistory));
-    } catch (err) {
-      console.warn('[SignalEngine] Failed to persist signal history to storage:', err);
+    } catch {
+      // Storage unavailable
     }
   }, [signalHistory]);
 
@@ -1994,8 +1993,8 @@ export function SignalEngine({
                   setAutoScanEnabled(nextVal);
                   try {
                     localStorage.setItem('pulsetrade_auto_scan', String(nextVal));
-                  } catch (err) {
-                    console.warn('[SignalEngine] Failed to save auto_scan preference:', err);
+                  } catch {
+                    // Storage unavailable
                   }
                   if (!nextVal && autoScanCountdownRef.current) {
                     clearInterval(autoScanCountdownRef.current);

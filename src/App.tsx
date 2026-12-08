@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef, Suspense } from 'react';
 import type {
   AnalysisProfile,
   AssetConfig,
@@ -13,6 +13,7 @@ import type {
   ExternalBrokerConfig,
   BrokersSettings,
   NowPaymentsPayment,
+  MaintenanceBannerConfig,
 } from './types.ts';
 import type { Candle } from './services/liveFeed.ts';
 import {
@@ -33,13 +34,10 @@ import { SignalEngine } from './components/SignalEngine.tsx';
 import { RiskAdvisor } from './components/RiskAdvisor.tsx';
 import { ConditionsBanner } from './components/ConditionsBanner.tsx';
 import { BriefingCard } from './components/BriefingCard.tsx';
-import { ResultsPage } from './components/ResultsPage.tsx';
-import { InstallPage } from './components/InstallPage.tsx';
 import { InstallBanner } from './components/InstallBanner.tsx';
 import { SwUpdatePrompt } from './components/SwUpdatePrompt.tsx';
 import { RiskToolkitTab } from './components/RiskToolkitTab.tsx';
-import { JournalTab } from './components/JournalTab.tsx';
-import { LearnTab } from './components/LearnTab.tsx';
+import { VipAlertsPanel } from './components/VipAlertsPanel.tsx';
 import {
   assessConditions,
   type ConditionsAssessment,
@@ -52,9 +50,6 @@ import {
   isLikelyOnScreenKeyboardOpen,
 } from './utils/pwaAppShell.ts';
 import { DebugDiagnosticsPanel } from './components/DebugDiagnosticsPanel.tsx';
-import { reportChartDiagnostics } from './utils/chartDiagnostics.ts';
-import { PricingCheckoutView } from './components/PricingCheckoutView.tsx';
-import { BillingPage } from './components/BillingPage.tsx';
 import { BillingNudgeBanner } from './components/BillingNudgeBanner.tsx';
 import {
   DEFAULT_CREDIT_COSTS,
@@ -62,21 +57,16 @@ import {
   type CreditCostsConfig,
   type ScannerLimitsConfig,
 } from './utils/billingLogic.ts';
-const AdminCenter = React.lazy(() =>
-  import('./components/AdminCenter.tsx').then((m) => ({ default: m.AdminCenter }))
-);
+import { reportChartDiagnostics } from './utils/chartDiagnostics.ts';
 import { LandingPage } from './components/LandingPage.tsx';
-import { BlogSection } from './components/BlogSection.tsx';
-import { AboutPage } from './components/AboutPage.tsx';
-import { PerformancePage } from './components/PerformancePage.tsx';
-import { MyHistoryPage } from './components/MyHistoryPage.tsx';
-import { LegalPages, type LegalTab } from './components/LegalPages.tsx';
+import { NotFoundPage } from './components/NotFoundPage.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { VipSafeRadarModal } from './components/VipSafeRadarModal.tsx';
-import { GuidedTourCoachMark } from './components/GuidedTourCoachMark.tsx';
+import { OnboardingModal } from './components/OnboardingModal.tsx';
 import { PWAInstallButton } from './components/PWAInstallButton.tsx';
 import { FloatingSupportFAB } from './components/FloatingSupportFAB.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import type { LegalTab } from './components/LegalPages.tsx';
 import {
   getSiteSettings,
   applyDocumentBranding,
@@ -94,8 +84,14 @@ import {
   saveUserDailyLossLimitUsd,
   saveUserLossStreakBreak,
   resolveBrokerDestinationUrl,
+  DEFAULT_MAINTENANCE_BANNER,
+  getMaintenanceBanner,
+  fetchRemoteMaintenanceBanner,
+  getAuthHeaders,
 } from './utils/siteConfigManager.ts';
-import { loadBrandOnce } from './utils/brand.ts';
+import { loadBrandOnce, useBrand } from './utils/brand.ts';
+import { applyPageSeoMeta, buildPageSeoMeta, resolveRouteFromLocation } from './utils/seo.ts';
+import { useFocusTrap } from './utils/useFocusTrap.ts';
 import { DERIV_SESSION_TOKEN_KEY } from './services/derivFeed.ts';
 import {
   sendSupabasePresence,
@@ -105,6 +101,58 @@ import {
   fetchUpcomingMarketEvents,
   fetchJournalEntries,
 } from './utils/supabaseClient.ts';
+
+const AdminCenter = React.lazy(() =>
+  import('./components/AdminCenter.tsx').then((m) => ({ default: m.AdminCenter }))
+);
+const JournalTab = React.lazy(() =>
+  import('./components/JournalTab.tsx').then((m) => ({ default: m.JournalTab }))
+);
+const LearnTab = React.lazy(() =>
+  import('./components/LearnTab.tsx').then((m) => ({ default: m.LearnTab }))
+);
+const ResultsPage = React.lazy(() =>
+  import('./components/ResultsPage.tsx').then((m) => ({ default: m.ResultsPage }))
+);
+const PerformancePage = React.lazy(() =>
+  import('./components/PerformancePage.tsx').then((m) => ({ default: m.PerformancePage }))
+);
+const MyHistoryPage = React.lazy(() =>
+  import('./components/MyHistoryPage.tsx').then((m) => ({ default: m.MyHistoryPage }))
+);
+const LegalPages = React.lazy(() =>
+  import('./components/LegalPages.tsx').then((m) => ({ default: m.LegalPages }))
+);
+const PricingCheckoutView = React.lazy(() =>
+  import('./components/PricingCheckoutView.tsx').then((m) => ({ default: m.PricingCheckoutView }))
+);
+const BillingPage = React.lazy(() =>
+  import('./components/BillingPage.tsx').then((m) => ({ default: m.BillingPage }))
+);
+const InstallPage = React.lazy(() =>
+  import('./components/InstallPage.tsx').then((m) => ({ default: m.InstallPage }))
+);
+const AboutPage = React.lazy(() =>
+  import('./components/AboutPage.tsx').then((m) => ({ default: m.AboutPage }))
+);
+const BlogSection = React.lazy(() =>
+  import('./components/BlogSection.tsx').then((m) => ({ default: m.BlogSection }))
+);
+
+function ViewLoader({ label = 'view' }: { label?: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex items-center justify-center min-h-[260px] text-slate-300 font-mono text-sm"
+    >
+      <div className="flex items-center gap-2.5 px-4 py-3 rounded-2xl bg-slate-900 border border-slate-800">
+        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" aria-hidden="true" />
+        <span>Loading {label}...</span>
+      </div>
+    </div>
+  );
+}
 
 const VALID_COCKPIT_TABS: readonly CockpitTab[] = [
   'briefing',
@@ -129,17 +177,43 @@ function readSavedCockpitTab(uid?: number | null): CockpitTab {
   return 'briefing';
 }
 
+const ONBOARDING_STORAGE_KEY = 'tickvere_onboarding_accepted';
+
 export default function App() {
-  const [currentPage, setCurrentPage] = useState<PageView>('landing');
-  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(null);
+  const initialRoute = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { page: 'landing' as PageView, isNotFound: false };
+    }
+    return resolveRouteFromLocation({
+      pathname: window.location.pathname,
+      search: window.location.search,
+      hash: window.location.hash,
+    });
+  }, []);
+
+  const brand = useBrand();
+  const [currentPage, setCurrentPage] = useState<PageView>(initialRoute.page);
+  const [notFoundPath, setNotFoundPath] = useState<string>(() =>
+    initialRoute.isNotFound && typeof window !== 'undefined' ? window.location.pathname : ''
+  );
+  const [authModalMode, setAuthModalMode] = useState<AuthModalMode>(
+    initialRoute.authModal ?? null
+  );
   const [user, setUser] = useState<UserProfile | null>(null);
   const [selectedArticle, setSelectedArticle] = useState<BlogArticle | null>(null);
   const [isVipRadarOpen, setIsVipRadarOpen] = useState<boolean>(false);
-  const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(false);
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(false);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState<boolean>(false);
   const [isHeaderAssetPickerOpen, setIsHeaderAssetPickerOpen] = useState<boolean>(false);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState<boolean>(false);
+  const [unreadAlertsCount, setUnreadAlertsCount] = useState<number>(0);
+  const lastAlertEvalRef = useRef<number>(0);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const headerAssetPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useFocusTrap(isHeaderAssetPickerOpen, headerAssetPickerRef, () =>
+    setIsHeaderAssetPickerOpen(false)
+  );
 
   // Broker & Referral Integration State
   const [brokersSettings, setBrokersSettings] = useState<BrokersSettings>(getBrokersSettings());
@@ -238,6 +312,7 @@ export default function App() {
     if (page === 'terms' || page === 'privacy' || page === 'risk' || page === 'cookies') {
       setLegalInitialTab(page);
     }
+    setNotFoundPath('');
     setCurrentPage(page);
     setIsProfileMenuOpen(false);
     if (typeof window !== 'undefined' && window.history?.pushState) {
@@ -254,10 +329,8 @@ export default function App() {
         page !== 'install' &&
         page !== 'billing' &&
         page !== 'history' &&
-        (window.location.pathname === '/results' ||
-          window.location.pathname === '/install' ||
-          window.location.pathname === '/billing' ||
-          window.location.pathname === '/history')
+        page !== 'not-found' &&
+        window.location.pathname !== '/'
       ) {
         window.history.pushState({ page }, '', '/');
       }
@@ -269,7 +342,7 @@ export default function App() {
     navigateToPage('terms');
   }, [navigateToPage]);
 
-  // Keep browser URL synced when leaving /results, /install, /billing, or /history via any nav control
+  // Keep browser URL synced when leaving /results, /install, /billing, /history, or an unknown path
   useEffect(() => {
     if (
       typeof window !== 'undefined' &&
@@ -277,6 +350,7 @@ export default function App() {
       currentPage !== 'install' &&
       currentPage !== 'billing' &&
       currentPage !== 'history' &&
+      currentPage !== 'not-found' &&
       (window.location.pathname === '/results' ||
         window.location.pathname === '/install' ||
         window.location.pathname === '/billing' ||
@@ -287,75 +361,76 @@ export default function App() {
     }
   }, [currentPage]);
 
-  // Check URL paths (/results, /install, /billing, /history) or ?view=admin/pricing/billing/results/install/history/reset-password
+  // Listen to browser history popstate for path + ?view= routes & 404 fallback
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const viewParam = params.get('view');
-      const pathname = window.location.pathname;
-      const hash = window.location.hash || '';
-      if (pathname === '/results' || viewParam === 'results') {
-        setCurrentPage('results');
-      } else if (pathname === '/install' || viewParam === 'install') {
-        setCurrentPage('install');
-      } else if (pathname === '/billing' || viewParam === 'billing') {
-        setCurrentPage('billing');
-      } else if (pathname === '/history' || viewParam === 'history') {
-        setCurrentPage('history');
-      } else if (viewParam === 'admin') {
-        setCurrentPage('admin');
-      } else if (viewParam === 'pricing') {
-        setCurrentPage('pricing');
-      } else if (viewParam === 'reset-password' || hash.includes('type=recovery')) {
-        setAuthModalMode('reset-password');
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      const resolved = resolveRouteFromLocation({
+        pathname: window.location.pathname,
+        search: window.location.search,
+        hash: window.location.hash,
+      });
+      setCurrentPage(resolved.page);
+      setNotFoundPath(resolved.isNotFound ? window.location.pathname : '');
+      if (resolved.authModal) {
+        setAuthModalMode(resolved.authModal);
       }
-
-      const handlePopState = () => {
-        const curParams = new URLSearchParams(window.location.search);
-        const curView = curParams.get('view');
-        if (window.location.pathname === '/results' || curView === 'results') {
-          setCurrentPage('results');
-        } else if (window.location.pathname === '/install' || curView === 'install') {
-          setCurrentPage('install');
-        } else if (window.location.pathname === '/billing' || curView === 'billing') {
-          setCurrentPage('billing');
-        } else if (window.location.pathname === '/history' || curView === 'history') {
-          setCurrentPage('history');
-        } else {
-          setCurrentPage((prev) =>
-            prev === 'results' || prev === 'install' || prev === 'billing' || prev === 'history'
-              ? 'landing'
-              : prev
-          );
-        }
-      };
-      window.addEventListener('popstate', handlePopState);
-      return () => window.removeEventListener('popstate', handlePopState);
-    }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
   }, []);
 
-  // Guided coach-mark tour trigger on first visit to cockpit
+  // 3-screen first-run onboarding trigger when entering cockpit
   useEffect(() => {
     try {
-      const completed = localStorage.getItem('pulsetrade_tour_completed');
-      if (!completed && currentPage === 'cockpit') {
-        setIsTutorialOpen(true);
+      const accepted = localStorage.getItem(ONBOARDING_STORAGE_KEY);
+      if (accepted !== 'true' && currentPage === 'cockpit') {
+        setIsOnboardingOpen(true);
       }
     } catch {}
   }, [currentPage]);
 
-  const handleCloseTutorial = () => {
-    setIsTutorialOpen(false);
+  const handleCompleteOnboarding = () => {
+    setIsOnboardingOpen(false);
     try {
-      localStorage.setItem('pulsetrade_tour_completed', 'true');
+      localStorage.setItem(ONBOARDING_STORAGE_KEY, 'true');
     } catch {}
   };
 
-  // Dynamic Branding & Platform Settings
+  // Dynamic Branding, Maintenance Banner & Platform Settings
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(getSiteSettings());
+  const [maintenanceBanner, setMaintenanceBanner] = useState<MaintenanceBannerConfig>(() =>
+    getMaintenanceBanner()
+  );
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(false);
   const [creditCosts, setCreditCosts] = useState<CreditCostsConfig>(DEFAULT_CREDIT_COSTS);
   const [scannerLimits, setScannerLimits] = useState<ScannerLimitsConfig>(DEFAULT_SCANNER_LIMITS);
+
+  // Sync per-page title, description, canonical link, and Organization JSON-LD
+  useEffect(() => {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://tickvere.com';
+    const meta = buildPageSeoMeta({
+      page: currentPage,
+      isNotFound: currentPage === 'not-found',
+      brand: {
+        siteName: brand.siteName || siteSettings.siteName,
+        tagline: brand.tagline || siteSettings.siteTagline,
+      },
+      origin,
+      pathname: notFoundPath || (typeof window !== 'undefined' ? window.location.pathname : '/'),
+    });
+    applyPageSeoMeta(meta);
+  }, [
+    currentPage,
+    notFoundPath,
+    brand.siteName,
+    brand.tagline,
+    siteSettings.siteName,
+    siteSettings.siteTagline,
+  ]);
 
   // Trading engine states
   const [activeAsset, setActiveAsset] = useState<AssetConfig>(() => getDefaultActiveAsset());
@@ -640,8 +715,8 @@ export default function App() {
           setIsVIP(Boolean(supaUser.is_vip));
           return;
         }
-      } catch (err) {
-        console.warn('[Supabase Auth Bootstrap]', err);
+      } catch {
+        // Silently ignore missing auth session on public views
       }
     };
 
@@ -680,6 +755,50 @@ export default function App() {
       isMounted = false;
     };
   }, []);
+
+  // Evaluate VIP watchlist alerts on app open / foreground fallback
+  useEffect(() => {
+    if (!user || !(user.is_vip || isVIP || user.role === 'ADMIN')) {
+      setUnreadAlertsCount(0);
+      return;
+    }
+
+    const triggerAlertCheck = () => {
+      const now = Date.now();
+      if (now - lastAlertEvalRef.current < 120_000) return;
+      lastAlertEvalRef.current = now;
+
+      const headers = getAuthHeaders();
+      if (!headers.Authorization) return;
+
+      fetch('/api/alerts/evaluate', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({}),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (data?.ok) {
+            fetch('/api/alerts', { headers })
+              .then((ar) => (ar.ok ? ar.json() : null))
+              .then((alData) => {
+                if (alData?.ok && Array.isArray(alData.events)) {
+                  setUnreadAlertsCount(alData.events.filter((e: any) => !e.read_at).length);
+                }
+              })
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
+    };
+
+    triggerAlertCheck();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') triggerAlertCheck();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [user?.id, user?.is_vip, user?.role, isVIP]);
 
   // Live dynamic presence tracking: connects to Supabase active_sessions via presence_ping RPC (25s + jitter)
   useEffect(() => {
@@ -737,12 +856,15 @@ export default function App() {
     };
   }, [user?.id, activeAsset.symbol]);
 
-  // Synchronize dynamic site settings & branding
+  // Synchronize dynamic site settings, branding & maintenance banner
   useEffect(() => {
     loadBrandOnce().then((s) => {
       setSiteSettings(s);
       applyDocumentBranding(s);
     });
+    fetchRemoteMaintenanceBanner()
+      .then((m) => setMaintenanceBanner(m))
+      .catch(() => {});
 
     const handleSettingsChange = (e: any) => {
       if (e.detail) {
@@ -750,9 +872,19 @@ export default function App() {
         applyDocumentBranding(e.detail);
       }
     };
+    const handleMaintenanceChange = (e: Event) => {
+      const detail = (e as CustomEvent<MaintenanceBannerConfig>)?.detail;
+      if (detail) {
+        setMaintenanceBanner(detail);
+      }
+    };
 
     window.addEventListener('pulsetrade_settings_changed', handleSettingsChange as EventListener);
-    return () => window.removeEventListener('pulsetrade_settings_changed', handleSettingsChange as EventListener);
+    window.addEventListener('tickvere_maintenance_banner_changed', handleMaintenanceChange);
+    return () => {
+      window.removeEventListener('pulsetrade_settings_changed', handleSettingsChange as EventListener);
+      window.removeEventListener('tickvere_maintenance_banner_changed', handleMaintenanceChange);
+    };
   }, []);
 
   // Synchronize remote credit costs & scanner tier rules
@@ -825,17 +957,40 @@ export default function App() {
 
   return (
     <div className="min-h-screen min-h-dvh w-full max-w-full overflow-x-hidden bg-slate-950 text-slate-100 font-sans antialiased selection:bg-emerald-500 selection:text-slate-950 flex flex-col justify-between">
+      {/* Global Maintenance Banner (Controlled via app_settings.maintenance_banner) */}
+      {maintenanceBanner.enabled && maintenanceBanner.message && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="maintenance-banner"
+          className={`border-b px-4 py-2.5 text-sm font-sans flex items-center justify-center gap-2 ${
+            maintenanceBanner.severity === 'warning'
+              ? 'bg-amber-950/90 border-amber-500/50 text-amber-100'
+              : 'bg-sky-950/90 border-sky-500/50 text-sky-100'
+          }`}
+        >
+          <span aria-hidden="true" className="font-bold shrink-0">
+            {maintenanceBanner.severity === 'warning' ? '⚠' : 'ℹ'}
+          </span>
+          <span className="font-mono font-bold uppercase text-xs tracking-wider shrink-0">
+            {maintenanceBanner.severity === 'warning' ? 'Maintenance:' : 'Notice:'}
+          </span>
+          <span className="font-medium text-center">{maintenanceBanner.message}</span>
+        </div>
+      )}
+
       {/* Top Announcement Banner (Configurable in Admin) */}
       {siteSettings.bannerEnabled && siteSettings.bannerText && !bannerDismissed && (
-        <div className="bg-gradient-to-r from-amber-500/20 via-emerald-500/20 to-amber-500/20 border-b border-amber-500/30 px-3 py-1.5 text-xs font-mono flex items-center justify-between text-amber-200">
+        <div className="bg-gradient-to-r from-amber-500/20 via-emerald-500/20 to-amber-500/20 border-b border-amber-500/30 px-3 py-1.5 text-sm font-mono flex items-center justify-between text-amber-100">
           <div className="max-w-6xl mx-auto flex items-center gap-2 overflow-hidden text-ellipsis whitespace-nowrap">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" />
+            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0" aria-hidden="true" />
             <span className="font-bold truncate">{siteSettings.bannerText}</span>
           </div>
           <button
             type="button"
+            aria-label="Dismiss announcement banner"
             onClick={() => setBannerDismissed(true)}
-            className="text-amber-400 hover:text-white shrink-0 px-2 font-bold"
+            className="text-amber-300 hover:text-white shrink-0 px-2 font-bold min-h-[36px]"
           >
             ✕
           </button>
@@ -1115,11 +1270,11 @@ export default function App() {
                     data-tour="help-btn"
                     onClick={() => {
                       setIsProfileMenuOpen(false);
-                      setIsTutorialOpen(true);
+                      setIsOnboardingOpen(true);
                     }}
                     className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left text-slate-300 hover:text-white hover:bg-slate-800 text-sm transition cursor-pointer"
                   >
-                    Guided App Tour
+                    Quick Start Guide
                   </button>
 
                   <div className="grid grid-cols-2 gap-1 pt-1">
@@ -1253,6 +1408,19 @@ export default function App() {
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
+                  {unreadAlertsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleCockpitTabChange('briefing');
+                        const el = document.getElementById('vip-watchlist-alerts');
+                        el?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+                      }}
+                      className="min-h-[36px] text-xs bg-amber-500/20 text-amber-300 border border-amber-500/40 px-2.5 py-1 rounded-full font-bold cursor-pointer"
+                    >
+                      {unreadAlertsCount} Alert{unreadAlertsCount === 1 ? '' : 's'}
+                    </button>
+                  )}
                   <span className="font-black text-emerald-400 font-mono">
                     {isVIP || user?.is_vip ? 'UNLIMITED' : `${credits} CR`}
                   </span>
@@ -1306,15 +1474,31 @@ export default function App() {
 
               {/* TAB 1: MARKET BRIEFING (Default, free for everyone, 0 credits) */}
               {cockpitTab === 'briefing' && (
-                <ErrorBoundary variant="panel" panelName="Market Briefing" resetKey={`briefing:${activeAsset.symbol}`}>
-                  <BriefingCard
-                    briefing={marketBriefing}
-                    marketContext={activeMarketContext}
-                    isLoading={briefingLoading}
-                    feedStatus={feedHealthStatus}
-                    siteName={siteSettings.siteName}
-                  />
-                </ErrorBoundary>
+                <div className="space-y-4">
+                  <ErrorBoundary variant="panel" panelName="Market Briefing" resetKey={`briefing:${activeAsset.symbol}`}>
+                    <BriefingCard
+                      briefing={marketBriefing}
+                      marketContext={activeMarketContext}
+                      isLoading={briefingLoading}
+                      feedStatus={feedHealthStatus}
+                      siteName={siteSettings.siteName}
+                    />
+                  </ErrorBoundary>
+                  <div id="vip-watchlist-alerts">
+                    <ErrorBoundary variant="panel" panelName="Watchlist & Alerts" resetKey={`alerts:${user?.id ?? 'guest'}`}>
+                      <VipAlertsPanel
+                        user={user}
+                        isVIP={isVIP || Boolean(user?.is_vip)}
+                        activeAsset={activeAsset}
+                        currentPrice={currentPrice > 0 ? currentPrice : null}
+                        onSelectAsset={setActiveAsset}
+                        onOpenPricing={() => navigateToPage('pricing')}
+                        onOpenAuth={(mode) => setAuthModalMode(mode)}
+                        onUnreadCountChange={setUnreadAlertsCount}
+                      />
+                    </ErrorBoundary>
+                  </div>
+                </div>
               )}
 
               {/* TAB 2: SETUP SCANNER (EXPERIMENTAL) */}
@@ -1390,14 +1574,16 @@ export default function App() {
               {/* TAB 4: JOURNAL (Private per-user RLS table) */}
               {cockpitTab === 'journal' && (
                 <ErrorBoundary variant="panel" panelName="Trade Journal" resetKey={`journal:${user?.id ?? 'guest'}`}>
-                  <JournalTab
-                    user={user}
-                    isVIP={isVIP || Boolean(user?.is_vip)}
-                    activeAsset={activeAsset}
-                    onOpenAuth={(mode) => setAuthModalMode(mode)}
-                    onOpenPricing={() => setCurrentPage('pricing')}
-                    onEntriesChange={setJournalEntries}
-                  />
+                  <Suspense fallback={<ViewLoader label="Trade Journal" />}>
+                    <JournalTab
+                      user={user}
+                      isVIP={isVIP || Boolean(user?.is_vip)}
+                      activeAsset={activeAsset}
+                      onOpenAuth={(mode) => setAuthModalMode(mode)}
+                      onOpenPricing={() => navigateToPage('pricing')}
+                      onEntriesChange={setJournalEntries}
+                    />
+                  </Suspense>
                 </ErrorBoundary>
               )}
 
@@ -1405,17 +1591,19 @@ export default function App() {
               {cockpitTab === 'learn' && (
                 <ErrorBoundary variant="panel" panelName="Learn Center" resetKey={`learn:${user?.id ?? 'guest'}`}>
                   <div className="space-y-4">
-                    <LearnTab
-                      user={user}
-                      onLessonsReadChange={(lessonIds) => {
-                        setUser((prev) =>
-                          prev ? { ...prev, lessons_read: lessonIds } : prev
-                        );
-                      }}
-                    />
+                    <Suspense fallback={<ViewLoader label="Lessons" />}>
+                      <LearnTab
+                        user={user}
+                        onLessonsReadChange={(lessonIds) => {
+                          setUser((prev) =>
+                            prev ? { ...prev, lessons_read: lessonIds } : prev
+                          );
+                        }}
+                      />
+                    </Suspense>
 
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-                      <span className="text-slate-400">More study &amp; verification pages:</span>
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-2 font-mono text-sm">
+                      <span className="text-slate-300">More study &amp; verification pages:</span>
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
@@ -1452,112 +1640,138 @@ export default function App() {
 
         {/* VIEW 3: EDUCATIONAL BLOG & SEO ACADEMY */}
         {currentPage === 'blog' && (
-          <BlogSection
-            selectedArticle={selectedArticle}
-            onSelectArticle={setSelectedArticle}
-            onGetStarted={() => setAuthModalMode('register')}
-            onLaunchCockpit={() => setCurrentPage('cockpit')}
-          />
+          <ErrorBoundary variant="panel" panelName="Research Blog" resetKey={currentPage}>
+            <Suspense fallback={<ViewLoader label="Research Blog" />}>
+              <BlogSection
+                selectedArticle={selectedArticle}
+                onSelectArticle={setSelectedArticle}
+                onGetStarted={() => setAuthModalMode('register')}
+                onLaunchCockpit={() => navigateToPage('cockpit')}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* VIEW 4: ABOUT & METHODOLOGY */}
         {currentPage === 'about' && (
-          <AboutPage
-            onGetStarted={() => setAuthModalMode('register')}
-            onLaunchCockpit={() => setCurrentPage('cockpit')}
-          />
+          <ErrorBoundary variant="panel" panelName="About & Methodology" resetKey={currentPage}>
+            <Suspense fallback={<ViewLoader label="Methodology" />}>
+              <AboutPage
+                onGetStarted={() => setAuthModalMode('register')}
+                onLaunchCockpit={() => navigateToPage('cockpit')}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* VIEW 5: MEASURED PERFORMANCE & STATISTICAL AUDIT */}
         {currentPage === 'performance' && (
           <ErrorBoundary variant="panel" panelName="Public Performance Ledger" resetKey={currentPage}>
-            <PerformancePage
-              onLaunchCockpit={() => navigateToPage('cockpit')}
-              onNavigateToResults={() => navigateToPage('results')}
-              onOpenMyHistory={() => navigateToPage('history')}
-              onGetStarted={() => setAuthModalMode('register')}
-            />
+            <Suspense fallback={<ViewLoader label="Public Performance Ledger" />}>
+              <PerformancePage
+                onLaunchCockpit={() => navigateToPage('cockpit')}
+                onNavigateToResults={() => navigateToPage('results')}
+                onOpenMyHistory={() => navigateToPage('history')}
+                onGetStarted={() => setAuthModalMode('register')}
+              />
+            </Suspense>
           </ErrorBoundary>
         )}
 
         {/* VIEW 5A: /history (User's server-settled signal ledger + VIP CSV export) */}
         {currentPage === 'history' && (
           <ErrorBoundary variant="panel" panelName="My Signal History" resetKey={`${currentPage}:${user?.id ?? 'guest'}`}>
-            <MyHistoryPage
-              user={user}
-              isVIP={isVIP || Boolean(user?.is_vip)}
-              onOpenAuth={(mode) => setAuthModalMode(mode)}
-              onOpenPricing={() => navigateToPage('pricing')}
-              onOpenCockpit={() => {
-                handleCockpitTabChange('scanner');
-                navigateToPage('cockpit');
-              }}
-              onOpenPerformance={() => navigateToPage('performance')}
-            />
+            <Suspense fallback={<ViewLoader label="My Signal History" />}>
+              <MyHistoryPage
+                user={user}
+                isVIP={isVIP || Boolean(user?.is_vip)}
+                onOpenAuth={(mode) => setAuthModalMode(mode)}
+                onOpenPricing={() => navigateToPage('pricing')}
+                onOpenCockpit={() => {
+                  handleCockpitTabChange('scanner');
+                  navigateToPage('cockpit');
+                }}
+                onOpenPerformance={() => navigateToPage('performance')}
+              />
+            </Suspense>
           </ErrorBoundary>
         )}
 
         {/* VIEW 5B: /results (Stage P2 Historical Backtest & Research Results) */}
         {currentPage === 'results' && (
-          <ResultsPage
-            onOpenBriefing={() => {
-              handleCockpitTabChange('briefing');
-              navigateToPage('cockpit');
-            }}
-            onBackHome={() => navigateToPage('landing')}
-            onOpenPerformance={() => navigateToPage('performance')}
-          />
+          <ErrorBoundary variant="panel" panelName="Historical Results" resetKey={currentPage}>
+            <Suspense fallback={<ViewLoader label="Historical Results" />}>
+              <ResultsPage
+                onOpenBriefing={() => {
+                  handleCockpitTabChange('briefing');
+                  navigateToPage('cockpit');
+                }}
+                onBackHome={() => navigateToPage('landing')}
+                onOpenPerformance={() => navigateToPage('performance')}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* VIEW 5C: /install (Stage F3 PWA Installation Guide) */}
         {currentPage === 'install' && (
-          <InstallPage
-            onOpenBriefing={() => {
-              handleCockpitTabChange('briefing');
-              navigateToPage('cockpit');
-            }}
-            onBackHome={() => navigateToPage('landing')}
-          />
+          <ErrorBoundary variant="panel" panelName="Install Guide" resetKey={currentPage}>
+            <Suspense fallback={<ViewLoader label="Install Guide" />}>
+              <InstallPage
+                onOpenBriefing={() => {
+                  handleCockpitTabChange('briefing');
+                  navigateToPage('cockpit');
+                }}
+                onBackHome={() => navigateToPage('landing')}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* VIEW 6: LEGAL POLICIES (Terms, Privacy, Risk Disclosure, Cookies, Refund) */}
         {(currentPage === 'terms' || currentPage === 'privacy' || currentPage === 'risk' || currentPage === 'cookies') && (
-          <LegalPages
-            initialTab={legalInitialTab}
-            onBack={() => setCurrentPage('landing')}
-          />
+          <ErrorBoundary variant="panel" panelName="Legal Policies" resetKey={currentPage}>
+            <Suspense fallback={<ViewLoader label="Legal Policies" />}>
+              <LegalPages
+                initialTab={legalInitialTab}
+                onBack={() => navigateToPage('landing')}
+              />
+            </Suspense>
+          </ErrorBoundary>
         )}
 
         {/* VIEW 7: PRICING & CHECKOUT (Free vs Credits vs VIP + 3-Step Checkout) */}
         {currentPage === 'pricing' && (
           <div className="max-w-4xl mx-auto animate-in fade-in duration-200">
             <ErrorBoundary variant="panel" panelName="Pricing & Checkout" resetKey={currentPage}>
-              <PricingCheckoutView
-                user={user}
-                initialResumePayment={resumePayment}
-                creditCosts={creditCosts}
-                scannerLimits={scannerLimits}
-                onClearResumePayment={() => setResumePayment(null)}
-                onPaymentComplete={async (kind, label) => {
-                  const freshUser = await getCurrentSupabaseUser();
-                  if (freshUser) {
-                    setUser(freshUser);
-                    setCredits(freshUser.credits);
-                    setIsVIP(Boolean(freshUser.is_vip));
-                  }
-                  setResumePayment(null);
-                  setPostPaymentBanner(
-                    kind === 'vip'
-                      ? `${label} active — all assets and VIP exports unlocked.`
-                      : `${label} applied to your balance.`
-                  );
-                  navigateToPage('cockpit');
-                }}
-                onOpenAuth={(mode) => setAuthModalMode(mode)}
-                onOpenBilling={() => navigateToPage('billing')}
-                onOpenRefundPolicy={openRefundPolicy}
-                onBackToCockpit={() => navigateToPage('cockpit')}
-              />
+              <Suspense fallback={<ViewLoader label="Pricing & Checkout" />}>
+                <PricingCheckoutView
+                  user={user}
+                  initialResumePayment={resumePayment}
+                  creditCosts={creditCosts}
+                  scannerLimits={scannerLimits}
+                  onClearResumePayment={() => setResumePayment(null)}
+                  onPaymentComplete={async (kind, label) => {
+                    const freshUser = await getCurrentSupabaseUser();
+                    if (freshUser) {
+                      setUser(freshUser);
+                      setCredits(freshUser.credits);
+                      setIsVIP(Boolean(freshUser.is_vip));
+                    }
+                    setResumePayment(null);
+                    setPostPaymentBanner(
+                      kind === 'vip'
+                        ? `${label} active — all assets and VIP exports unlocked.`
+                        : `${label} applied to your balance.`
+                    );
+                    navigateToPage('cockpit');
+                  }}
+                  onOpenAuth={(mode) => setAuthModalMode(mode)}
+                  onOpenBilling={() => navigateToPage('billing')}
+                  onOpenRefundPolicy={openRefundPolicy}
+                  onBackToCockpit={() => navigateToPage('cockpit')}
+                />
+              </Suspense>
             </ErrorBoundary>
           </div>
         )}
@@ -1566,44 +1780,50 @@ export default function App() {
         {currentPage === 'billing' && (
           <div className="max-w-4xl mx-auto animate-in fade-in duration-200">
             <ErrorBoundary variant="panel" panelName="Credits & Billing" resetKey={currentPage}>
-              <BillingPage
-                user={user}
-                siteSettings={siteSettings}
-                onOpenAuth={(mode) => setAuthModalMode(mode)}
-                onOpenPricing={() => navigateToPage('pricing')}
-                onResumePayment={(payment) => {
-                  setResumePayment(payment);
-                  navigateToPage('pricing');
-                }}
-                onUserUpdated={handleUserUpdated}
-                onOpenRefundPolicy={openRefundPolicy}
-                onBackToCockpit={() => navigateToPage('cockpit')}
-              />
+              <Suspense fallback={<ViewLoader label="Credits & Billing" />}>
+                <BillingPage
+                  user={user}
+                  siteSettings={siteSettings}
+                  onOpenAuth={(mode) => setAuthModalMode(mode)}
+                  onOpenPricing={() => navigateToPage('pricing')}
+                  onResumePayment={(payment) => {
+                    setResumePayment(payment);
+                    navigateToPage('pricing');
+                  }}
+                  onUserUpdated={handleUserUpdated}
+                  onOpenRefundPolicy={openRefundPolicy}
+                  onBackToCockpit={() => navigateToPage('cockpit')}
+                />
+              </Suspense>
             </ErrorBoundary>
           </div>
         )}
 
-        {/* VIEW 6: MASTER ADMIN COMMAND CENTER (RESTRICTED GATEWAY) */}
+        {/* VIEW 8: 404 NOT FOUND */}
+        {currentPage === 'not-found' && (
+          <NotFoundPage
+            requestedPath={notFoundPath}
+            onGoHome={() => navigateToPage('landing')}
+            onOpenBriefing={() => {
+              handleCockpitTabChange('briefing');
+              navigateToPage('cockpit');
+            }}
+            onOpenResults={() => navigateToPage('results')}
+          />
+        )}
+
+        {/* VIEW 9: MASTER ADMIN COMMAND CENTER (RESTRICTED GATEWAY) */}
         {currentPage === 'admin' && (
           <div className="max-w-5xl mx-auto animate-in fade-in duration-200">
             <ErrorBoundary variant="panel" panelName="Admin Center" resetKey={currentPage}>
-              <React.Suspense
-                fallback={
-                  <div className="flex items-center justify-center min-h-[360px] text-slate-400 font-mono text-xs">
-                    <div className="flex items-center gap-2.5 p-4 rounded-2xl bg-slate-900 border border-slate-800">
-                      <span className="w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping" />
-                      <span>Loading Admin Controls...</span>
-                    </div>
-                  </div>
-                }
-              >
+              <Suspense fallback={<ViewLoader label="Admin Controls" />}>
                 <AdminCenter
                   user={user}
                   onUserUpdated={handleUserUpdated}
-                  onExitAdmin={() => setCurrentPage('cockpit')}
+                  onExitAdmin={() => navigateToPage('cockpit')}
                   onlineUsers={onlineUsers}
                 />
-              </React.Suspense>
+              </Suspense>
             </ErrorBoundary>
           </div>
         )}
@@ -1639,7 +1859,7 @@ export default function App() {
             className="fixed inset-0"
             onClick={() => setIsHeaderAssetPickerOpen(false)}
           />
-          <div className="relative w-full max-w-lg z-10">
+          <div ref={headerAssetPickerRef} tabIndex={-1} className="relative w-full max-w-lg z-10 focus:outline-none">
             <ErrorBoundary
               variant="panel"
               panelName="Asset Picker"
@@ -1687,20 +1907,20 @@ export default function App() {
       )}
 
       {/* Global Footer */}
-      <footer className="border-t border-slate-900 bg-slate-950/80 px-4 pt-6 pb-28 md:py-6 font-mono text-xs text-slate-400">
+      <footer className="border-t border-slate-900 bg-slate-950/80 px-4 pt-6 pb-28 md:py-6 font-mono text-sm text-slate-300">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="space-y-1 text-center sm:text-left">
             <div className="flex items-center justify-center sm:justify-start gap-2">
-              <span className="font-bold text-white">{siteSettings.siteName} Citadel</span>
-              <span>•</span>
+              <span className="font-bold text-white">{siteSettings.siteName}</span>
+              <span aria-hidden="true">•</span>
               <span className="text-emerald-400">{siteSettings.badgeText || 'Deriv WebSocket Sync'}</span>
             </div>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-sm text-slate-400">
               {siteSettings.siteTagline}
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-3 text-[11px]">
+          <div className="flex flex-wrap items-center justify-center gap-3 text-sm">
             <button
               type="button"
               onClick={() => setCurrentPage('landing')}
@@ -1899,21 +2119,17 @@ export default function App() {
         </nav>
       )}
 
-      {/* Guided Walkthrough Coach Mark Tour */}
-      {isTutorialOpen && (
+      {/* 3-Screen First-Run Onboarding */}
+      {isOnboardingOpen && (
         <ErrorBoundary
           variant="panel"
-          panelName="Guided Tour"
-          resetKey={isTutorialOpen ? 'open' : 'closed'}
-          onClose={handleCloseTutorial}
+          panelName="Quick Start Guide"
+          resetKey={isOnboardingOpen ? 'open' : 'closed'}
+          onClose={handleCompleteOnboarding}
         >
-          <GuidedTourCoachMark
-            isOpen={isTutorialOpen}
-            onClose={handleCloseTutorial}
-            onNavigateToPricing={() => navigateToPage('pricing')}
-            currentPage={currentPage}
-            onSetPage={(page) => setCurrentPage(page as any)}
-            onOpenRadar={() => setIsVipRadarOpen(true)}
+          <OnboardingModal
+            isOpen={isOnboardingOpen}
+            onComplete={handleCompleteOnboarding}
           />
         </ErrorBoundary>
       )}

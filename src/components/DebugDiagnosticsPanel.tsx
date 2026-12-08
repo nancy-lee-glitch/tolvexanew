@@ -91,8 +91,8 @@ export function DebugDiagnosticsPanel() {
         document.body.removeChild(el);
         setCopied(true);
         setTimeout(() => setCopied(false), 2000);
-      } catch (err) {
-        console.warn('[DebugDiagnosticsPanel] Copy failed:', err);
+      } catch {
+        // Clipboard unavailable
       }
     }
   };

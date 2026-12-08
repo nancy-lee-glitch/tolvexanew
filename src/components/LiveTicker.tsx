@@ -467,20 +467,24 @@ export function LiveTicker({
 
                 <div className="pt-2 border-t border-slate-800 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="font-bold text-white text-[11px]">Deriv Token (Optional)</span>
+                    <label htmlFor="liveticker-deriv-token" className="font-bold text-white text-xs">
+                      Deriv Token (Optional)
+                    </label>
                     {derivToken && (
-                      <span className="text-[10px] text-emerald-400 font-bold">Active in session</span>
+                      <span className="text-xs text-emerald-400 font-bold">Active in session</span>
                     )}
                   </div>
-                  <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-[10px] text-amber-200 leading-tight">
+                  <div className="p-2 rounded bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 leading-tight">
                     ⚠️ <strong>Warning:</strong> Use a read-only token (Scope: Read). Never share tokens with trade, admin, or payments access.
                   </div>
                   <input
+                    id="liveticker-deriv-token"
                     type="password"
+                    aria-label="Read-only Deriv API token"
                     placeholder="Enter read-only API token"
                     value={derivToken}
                     onChange={(e) => setDerivToken(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white placeholder-slate-500 font-mono focus:border-emerald-500 focus:outline-none"
+                    className="w-full min-h-[44px] sm:min-h-0 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-400 font-mono focus:border-emerald-500 focus:outline-none"
                   />
                   <div className="flex items-center gap-2">
                     <button

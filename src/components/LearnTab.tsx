@@ -112,7 +112,7 @@ export function LearnTab({ user, onLessonsReadChange }: LearnTabProps) {
                 }`}
               >
                 <span className="truncate">
-                  <span className="text-slate-500 mr-1.5 tabular-nums">{lesson.number}.</span>
+                  <span className="text-slate-400 mr-1.5 tabular-nums">{lesson.number}.</span>
                   <span className="font-sans font-semibold">{lesson.title}</span>
                 </span>
                 <span

@@ -59,24 +59,24 @@ export function MarketRadar() {
   return (
     <aside id="floating-market-radar" className="sticky top-2 z-30 flex justify-center px-2 pointer-events-none mb-1 w-full max-w-full">
       <div
-        className={`pointer-events-auto max-w-[calc(100vw-16px)] shadow-2xl backdrop-blur-md px-3 sm:px-4 py-1.5 rounded-2xl border ${status.borderColor} ${status.color} text-xs font-mono font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-3 transition-all duration-300`}
+        className={`pointer-events-auto max-w-[calc(100vw-16px)] shadow-2xl backdrop-blur-md px-3 sm:px-4 py-1.5 rounded-2xl border ${status.borderColor} ${status.color} text-xs font-mono font-medium flex flex-col sm:flex-row sm:items-center justify-between gap-1 sm:gap-3 transition-all duration-300 tabular-nums`}
       >
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0 truncate">
-            <span className={`w-2 h-2 rounded-full shrink-0 ${status.dotColor}`} />
-            <span className={`${status.textColor} font-semibold text-[10px] sm:text-xs truncate`}>
-              Session schedule (UTC clock) · {status.sessionTag}
+            <span aria-hidden="true" className={`w-2 h-2 rounded-full shrink-0 ${status.dotColor}`} />
+            <span className={`${status.textColor} font-semibold text-xs truncate`}>
+              {status.sessionTag === 'Peak hours' ? '▲' : status.sessionTag === 'Quiet hours' ? '▼' : '●'} Session schedule (UTC clock) · {status.sessionTag}
             </span>
           </div>
-          <span className="sm:hidden text-[9px] text-slate-400 bg-slate-800/90 px-1.5 py-0.5 rounded font-bold border border-slate-700/60 shrink-0">
+          <span className="sm:hidden text-xs text-slate-300 bg-slate-800/90 px-1.5 py-0.5 rounded font-bold border border-slate-700/60 shrink-0">
             {utcTime || '00:00:00 UTC'}
           </span>
         </div>
         <div className="flex items-center gap-2 min-w-0">
-          <span className="text-[10px] text-slate-400 font-sans truncate">
+          <span className="text-xs text-slate-300 font-sans truncate">
             Typical activity by time of day. Not live market data.
           </span>
-          <span className="hidden sm:inline-block text-[10px] text-slate-400 bg-slate-800/90 px-1.5 py-0.5 rounded font-bold border border-slate-700/60 shrink-0">
+          <span className="hidden sm:inline-block text-xs text-slate-300 bg-slate-800/90 px-1.5 py-0.5 rounded font-bold border border-slate-700/60 shrink-0">
             {utcTime || '00:00:00 UTC'}
           </span>
         </div>

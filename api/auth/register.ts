@@ -3,6 +3,7 @@ import { getSupabaseAnon } from '../_lib/supabaseAnon.js';
 import { checkRateLimit, bumpIpRegistration, getIpRegistrationCount } from '../_lib/rateLimit.js';
 import { verifyTurnstileToken } from '../_lib/turnstile.js';
 import { getClientIp } from '../_lib/ip.js';
+import { sendWelcomeEmail } from '../_lib/email.js';
 
 const RegisterSchema = z.object({
   username: z
@@ -121,6 +122,12 @@ export default async function handler(req: any, res: any) {
         error: `Registration limit reached for this network (maximum ${maxPerDay} accounts per 24 hours).`,
       });
     }
+
+    void sendWelcomeEmail({
+      email: cleanEmail,
+      username: cleanUsername,
+      siteUrl,
+    }).catch(() => {});
 
     return res.status(200).json({
       ok: true,

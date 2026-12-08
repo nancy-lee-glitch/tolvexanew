@@ -950,11 +950,12 @@ export function PricingCheckoutView({
                 </div>
 
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
-                  <div className="text-xs text-slate-400">
+                  <label htmlFor="manual-deposit-address" className="text-xs text-slate-300 block">
                     Official deposit address ({selectedWallet.network})
-                  </div>
+                  </label>
                   <div className="flex gap-2">
                     <input
+                      id="manual-deposit-address"
                       type="text"
                       readOnly
                       value={selectedWallet.address}

@@ -121,17 +121,19 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
           </svg>
           <input
-            type="text"
+            type="search"
+            aria-label="Search market assets"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search symbol, forex pair, index, or crypto (e.g. EUR/USD, R_100, BTC)..."
-            className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-xs text-white placeholder-slate-500 font-mono focus:border-emerald-500 focus:outline-none"
+            className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-8 py-2.5 text-xs text-white placeholder-slate-400 font-mono focus:border-emerald-500 focus:outline-none"
           />
           {searchQuery && (
             <button
               type="button"
+              aria-label="Clear search query"
               onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white text-xs font-mono"
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-mono"
             >
               ✕
             </button>
@@ -141,23 +143,25 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
         {/* "Open Now" Toggle */}
         <button
           type="button"
+          aria-pressed={openOnly}
           onClick={() => setOpenOnly((prev) => !prev)}
-          className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-xs font-mono transition cursor-pointer shrink-0 ${
+          className={`flex items-center gap-1.5 min-h-[44px] px-3 py-2.5 rounded-xl border text-xs font-mono transition cursor-pointer shrink-0 ${
             openOnly
               ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300 font-bold'
-              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+              : 'bg-slate-950 border-slate-800 text-slate-300 hover:text-white'
           }`}
           title="Show only open markets"
         >
-          <span className={`w-2 h-2 rounded-full ${openOnly ? 'bg-emerald-400 animate-pulse' : 'bg-slate-600'}`} />
+          <span aria-hidden="true" className={`w-2 h-2 rounded-full ${openOnly ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
           <span>Open Now</span>
         </button>
 
         {onClose && (
           <button
             type="button"
+            aria-label="Close asset picker"
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 transition cursor-pointer"
+            className="min-h-[44px] min-w-[44px] p-2 text-slate-300 hover:text-white rounded-xl hover:bg-slate-800 transition cursor-pointer"
           >
             ✕
           </button>
@@ -165,18 +169,24 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
       </div>
 
       {/* Category Tabs (hide categories with 0 assets) */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-800">
+      <div
+        role="tablist"
+        aria-label="Market categories"
+        className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-slate-800"
+      >
         {visibleCategories.map((cat) => {
           const isActive = selectedCategory === cat.id;
           return (
             <button
               key={cat.id}
               type="button"
+              role="tab"
+              aria-selected={isActive}
               onClick={() => setSelectedCategory(cat.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-mono transition-all shrink-0 cursor-pointer ${
+              className={`min-h-[44px] sm:min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-mono transition-all shrink-0 cursor-pointer ${
                 isActive
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 font-bold'
-                  : 'bg-slate-950 text-slate-400 border border-slate-800 hover:border-slate-700 hover:text-slate-200'
+                  : 'bg-slate-950 text-slate-300 border border-slate-800 hover:border-slate-700 hover:text-white'
               }`}
             >
               {cat.label}
@@ -204,9 +214,9 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
       {/* Asset Grid / List */}
       <div className="max-h-72 sm:max-h-80 overflow-y-auto space-y-1.5 pr-1 scrollbar-thin scrollbar-thumb-slate-800">
         {filteredAssets.length === 0 ? (
-          <div className="py-8 text-center text-xs font-mono text-slate-500 space-y-1">
+          <div className="py-8 text-center text-sm font-mono text-slate-400 space-y-1">
             <div>No matching assets found.</div>
-            {openOnly && <div className="text-[11px] text-slate-600">Try turning off the &quot;Open Now&quot; filter.</div>}
+            {openOnly && <div className="text-sm text-slate-400">Try turning off the &quot;Open Now&quot; filter.</div>}
           </div>
         ) : (
           filteredAssets.map((asset) => {
@@ -221,7 +231,7 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
                 className={`flex items-center justify-between p-2.5 rounded-xl border transition-all ${
                   isSelected
                     ? 'bg-emerald-950/30 border-emerald-500/50 text-white'
-                    : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/40 text-slate-300'
+                    : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700 hover:bg-slate-800/40 text-slate-200'
                 }`}
               >
                 {/* Left: Star + Info */}
@@ -232,12 +242,13 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
                   {/* Star Favorite Button */}
                   <button
                     type="button"
+                    aria-label={isFav ? `Remove ${asset.name} from favorites` : `Add ${asset.name} to favorites`}
                     onClick={(e) => {
                       e.stopPropagation();
                       toggleFavorite(asset.symbol);
                     }}
                     className={`p-1 rounded-lg hover:bg-slate-800 transition cursor-pointer ${
-                      isFav ? 'text-amber-400' : 'text-slate-600 hover:text-slate-400'
+                      isFav ? 'text-amber-400' : 'text-slate-400 hover:text-slate-200'
                     }`}
                     title={isFav ? 'Remove from favorites' : 'Star to add to favorites'}
                   >
@@ -247,7 +258,7 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="font-bold text-xs font-mono truncate">{asset.name}</span>
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-400 shrink-0">
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300 shrink-0">
                         {asset.categoryName}
                       </span>
                       {isOtc && (
@@ -256,7 +267,7 @@ export function AssetPicker({ activeAsset, onSelectAsset, user, onClose }: Asset
                         </span>
                       )}
                     </div>
-                    <div className="text-[10px] font-mono text-slate-500 flex items-center gap-2 mt-0.5">
+                    <div className="text-[11px] font-mono text-slate-400 flex items-center gap-2 mt-0.5">
                       <span>{asset.symbol}</span>
                       <span>•</span>
                       <span>

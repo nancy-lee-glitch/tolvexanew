@@ -6,7 +6,10 @@ import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/700.css';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { initFrontendSentry } from './utils/monitoring.ts';
 import './index.css';
+
+initFrontendSentry();
 
 function emitSwUpdate(registration: ServiceWorkerRegistration) {
   if (typeof window === 'undefined') return;
@@ -48,8 +51,8 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
           });
         });
       })
-      .catch((err) => {
-        console.warn('[PWA Service Worker Registration]', err);
+      .catch(() => {
+        // Service worker unavailable in restricted context
       });
   });
 }

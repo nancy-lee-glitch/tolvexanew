@@ -486,13 +486,13 @@ export function RiskToolkitTab({
             >
               {positionPlan.lots.toFixed(2)} lots
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-xs text-slate-400">
               Contract {positionPlan.contractSize.toLocaleString()}
             </span>
           </div>
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-[10px] text-slate-400 uppercase block">
+            <span className="text-xs text-slate-400 uppercase block">
               Risk ({positionPlan.effectiveRiskPct.toFixed(1)}%)
             </span>
             <span
@@ -501,13 +501,13 @@ export function RiskToolkitTab({
             >
               {accountCurrency} {positionPlan.riskMoney.toFixed(2)}
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-xs text-slate-400">
               Stop {positionPlan.slDistancePrice.toFixed(5)}
             </span>
           </div>
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-[10px] text-slate-400 uppercase block">Est. Margin (1:{leverage})</span>
+            <span className="text-xs text-slate-400 uppercase block">Est. Margin (1:{leverage})</span>
             <span
               data-testid="calc-output-margin"
               className="text-lg sm:text-xl font-black text-slate-200 mt-0.5 block"
@@ -516,7 +516,7 @@ export function RiskToolkitTab({
                 ? `${accountCurrency} ${positionPlan.estimatedMargin.toFixed(2)}`
                 : 'Enter price'}
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-xs text-slate-400">
               {positionPlan.marginPctOfBalance !== null
                 ? `${positionPlan.marginPctOfBalance.toFixed(1)}% of balance`
                 : 'Needed for margin estimate'}
@@ -624,11 +624,11 @@ export function RiskToolkitTab({
             >
               {breakEvenWinRate.toFixed(2)}%
             </span>
-            <span className="text-[10px] text-slate-500">Formula: 1 / (1 + {payoutPct}%)</span>
+            <span className="text-xs text-slate-400">Formula: 1 / (1 + {payoutPct}%)</span>
           </div>
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-[10px] text-slate-400 uppercase block">
+            <span className="text-xs text-slate-400 uppercase block">
               Expected Result ({plannerWinRate}%)
             </span>
             <span
@@ -640,14 +640,14 @@ export function RiskToolkitTab({
               {evForUserInput.evPerDollar >= 0 ? '+' : ''}
               ${evForUserInput.evPerDollar.toFixed(3)} / $1
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-xs text-slate-400">
               On ${binaryStake.toFixed(2)} stake: {evForUserInput.evForStake >= 0 ? '+' : ''}
               ${evForUserInput.evForStake.toFixed(2)}
             </span>
           </div>
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-            <span className="text-[10px] text-slate-400 uppercase block">
+            <span className="text-xs text-slate-400 uppercase block">
               Chance of {lossStreak.streakLength} Losses in a Row
             </span>
             <span
@@ -656,7 +656,7 @@ export function RiskToolkitTab({
             >
               {lossStreak.probabilityPct.toFixed(2)}%
             </span>
-            <span className="text-[10px] text-slate-500">
+            <span className="text-xs text-slate-400">
               {lossStreak.oneInOdds ? `About 1 in ${lossStreak.oneInOdds} streaks` : '(1-p)^N'}
             </span>
           </div>

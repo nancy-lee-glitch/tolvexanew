@@ -235,7 +235,9 @@ function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content
 
 export function applyPageSeoMeta(meta: PageSeoMeta): void {
   if (typeof document === 'undefined') return;
-  document.documentElement.dataset.seoManaged = 'true';
+  if (document.documentElement?.dataset) {
+    document.documentElement.dataset.seoManaged = 'true';
+  }
   document.title = meta.title;
 
   upsertMetaTag('name', 'description', meta.description);
