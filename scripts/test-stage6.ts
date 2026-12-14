@@ -206,7 +206,7 @@ test('5. Maintenance banner normalization, API schema, Admin controls, and App b
   assert.equal(fallback.severity, 'warning');
   assert.equal(fallback.message, '');
 
-  const apiSettings = readText('api/admin/settings.ts');
+  const apiSettings = readText('api/_routes/admin/settings.ts');
   assert.ok(apiSettings.includes('MaintenanceBannerSchema'));
   assert.ok(apiSettings.includes("'maintenance_banner'"));
 

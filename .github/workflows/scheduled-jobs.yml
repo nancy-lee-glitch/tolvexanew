@@ -1,0 +1,37 @@
+name: Scheduled Jobs
+
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+    - cron: '20 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  frequent:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '*/30 * * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run signal settlement
+        run: |
+          curl -fsS -m 60 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.SITE_URL }}/api/signals/settle"
+
+      - name: Evaluate VIP alerts
+        run: |
+          curl -fsS -m 60 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.SITE_URL }}/api/alerts/evaluate"
+
+  daily:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '20 2 * * *'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refresh 20 non-synthetic asset histories
+        run: |
+          for s in \
+            frxEURUSD frxGBPUSD frxUSDJPY frxAUDUSD frxUSDCAD \
+            frxUSDCHF frxNZDUSD frxEURGBP frxEURJPY frxGBPJPY \
+            frxAUDJPY frxEURAUD frxEURCAD frxGBPAUD frxGBPCHF \
+            frxXAUUSD frxXAGUSD cryBTCUSD cryETHUSD cryLTCUSD
+          do
+            echo "Refreshing $s..."
+            curl -fsS -m 60 -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" "${{ secrets.SITE_URL }}/api/history/refresh?symbol=$s&tf=ALL" || true
+            sleep 2
+          done

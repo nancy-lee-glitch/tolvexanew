@@ -15,7 +15,7 @@ import {
   createSettleHandler,
   settleSingleSignalRecord,
   type DerivMarketFetcher,
-} from '../api/signals/settle.ts';
+} from '../api/_routes/signals/settle.ts';
 import {
   buildMyHistoryCsv,
   computeMyHistorySummary,

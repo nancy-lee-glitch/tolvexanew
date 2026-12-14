@@ -351,7 +351,7 @@ function run() {
   }
 
   const adminUsersApi = fs.readFileSync(
-    path.resolve(process.cwd(), 'api/admin/users.ts'),
+    path.resolve(process.cwd(), 'api/_routes/admin/users.ts'),
     'utf8'
   );
   assert.equal(

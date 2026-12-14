@@ -19,13 +19,13 @@ import {
   type WatchAlertRule,
 } from '../api/_lib/alertsEngine.ts';
 import { getSmtpConfig, isSmtpConfigured } from '../api/_lib/email.ts';
-import { createHealthHandler } from '../api/health.ts';
-import { createAdminHealthHandler } from '../api/admin/health.ts';
-import { createAlertsHandler } from '../api/alerts/index.ts';
-import { createPushSubscribeHandler } from '../api/push/subscribe.ts';
-import { pickVipReminderWindowDays } from '../api/cron/emails.ts';
-import { createAccountExportHandler } from '../api/account/export.ts';
-import { createAccountDeleteHandler } from '../api/account/delete.ts';
+import { createHealthHandler } from '../api/_routes/health.ts';
+import { createAdminHealthHandler } from '../api/_routes/admin/health.ts';
+import { createAlertsHandler } from '../api/_routes/alerts/index.ts';
+import { createPushSubscribeHandler } from '../api/_routes/push/subscribe.ts';
+import { pickVipReminderWindowDays } from '../api/_routes/cron/emails.ts';
+import { createAccountExportHandler } from '../api/_routes/account/export.ts';
+import { createAccountDeleteHandler } from '../api/_routes/account/delete.ts';
 
 function mockRes() {
   const res: any = {
@@ -526,7 +526,14 @@ async function runTests() {
     assert.ok(envExample.includes('SENTRY_DSN') && envExample.includes('VAPID_PUBLIC_KEY') && envExample.includes('SMTP_HOST'));
 
     const vercel = fs.readFileSync(path.join(root, 'vercel.json'), 'utf8');
-    assert.ok(vercel.includes('/api/alerts/evaluate') && vercel.includes('/api/cron/emails'));
+    const scheduledJobsPath = path.join(root, '.github/workflows/scheduled-jobs.yml');
+    const scheduledJobs = fs.existsSync(scheduledJobsPath)
+      ? fs.readFileSync(scheduledJobsPath, 'utf8')
+      : '';
+    assert.ok(
+      (vercel.includes('/api/alerts/evaluate') || scheduledJobs.includes('/api/alerts/evaluate')) &&
+        vercel.includes('/api/cron/emails')
+    );
     assert.ok(vercel.includes('ingest.sentry.io'));
   });
 

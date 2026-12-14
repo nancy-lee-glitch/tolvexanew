@@ -71,9 +71,9 @@ import {
   MIN_STRENGTH_WAIT_REASON,
 } from '../src/utils/resultView.ts';
 import { isSyntheticAsset } from '../src/services/symbolMap.ts';
-import signalsLogHandler from '../api/signals/log.ts';
-import adminSettingsHandler from '../api/admin/settings.ts';
-import historyRefreshHandler from '../api/history/refresh.ts';
+import signalsLogHandler from '../api/_routes/signals/log.ts';
+import adminSettingsHandler from '../api/_routes/admin/settings.ts';
+import historyRefreshHandler from '../api/_routes/history/refresh.ts';
 import {
   assessConditions,
   CONDITIONS_DISCLAIMER_TEXT,
@@ -1393,15 +1393,20 @@ function runMt5Tests() {
       'computeMarketContext produces full MTF trend, levels map, 30d volatility, and 8wk UTC session profile with sample sizes'
     );
 
-    // 14e. Verify vercel.json has valid JSON and 20 non-synthetic daily refresh crons + migration 010 SQL structure
+    // 14e. Verify vercel.json has valid JSON and <= 2 daily non-synthetic crons + migration 010 SQL structure
     const vercelCfg = JSON.parse(readFileSync(resolve(process.cwd(), 'vercel.json'), 'utf8'));
-    const refreshCrons = Array.isArray(vercelCfg.crons)
-      ? vercelCfg.crons.filter((c: any) => typeof c.path === 'string' && c.path.startsWith('/api/history/refresh'))
-      : [];
+    const cronsList = Array.isArray(vercelCfg.crons) ? vercelCfg.crons : [];
+    const isOnceDaily = (s: unknown) =>
+      typeof s === 'string' && /^\d+\s+\d+\s+\*\s+\*\s+\*$/.test(s.trim());
     assert(
-      refreshCrons.length === 20 &&
-        vercelCfg.crons.every((c: any) => typeof c.path === 'string' && !/R_|1HZ|BOOM|CRASH|JD|STPRNG/i.test(c.path)),
-      `vercel.json defines 20 non-synthetic daily cron routes (got ${refreshCrons.length})`
+      cronsList.length <= 2 &&
+        cronsList.every(
+          (c: any) =>
+            typeof c.path === 'string' &&
+            isOnceDaily(c.schedule) &&
+            !/R_|1HZ|BOOM|CRASH|JD|STPRNG/i.test(c.path)
+        ),
+      `vercel.json defines <= 2 non-synthetic daily cron routes (got ${cronsList.length})`
     );
 
     const mig010 = readFileSync(resolve(process.cwd(), 'supabase/migrations/010_candles_cache.sql'), 'utf8');
@@ -3094,7 +3099,7 @@ async function runStage4IResultFixesTests() {
   // Verify migration 011, api/admin/settings.ts, AdminCenter.tsx, and SignalEngine.tsx Stage 4I wiring
   const rootDir = resolve(process.cwd());
   const mig011 = readFileSync(resolve(rootDir, 'supabase/migrations/011_min_actionable_strength.sql'), 'utf8');
-  const settingsApi = readFileSync(resolve(rootDir, 'api/admin/settings.ts'), 'utf8');
+  const settingsApi = readFileSync(resolve(rootDir, 'api/_routes/admin/settings.ts'), 'utf8');
   const adminUi = readFileSync(resolve(rootDir, 'src/components/AdminCenter.tsx'), 'utf8');
   const signalUi = readFileSync(resolve(rootDir, 'src/components/SignalEngine.tsx'), 'utf8');
 

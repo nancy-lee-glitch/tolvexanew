@@ -16,32 +16,32 @@ function apiDevMiddleware(): Plugin {
         const pathname = (parsedUrl.pathname || '').replace(/\/$/, '');
 
         let routeFile = '';
-        if (pathname === '/api/auth/register') routeFile = './api/auth/register.ts';
-        else if (pathname === '/api/admin/users') routeFile = './api/admin/users.ts';
-        else if (pathname === '/api/admin/vip-codes') routeFile = './api/admin/vip-codes.ts';
-        else if (pathname === '/api/admin/pricing') routeFile = './api/admin/pricing.ts';
-        else if (pathname === '/api/admin/settings' || pathname === '/api/settings') routeFile = './api/admin/settings.ts';
-        else if (pathname === '/api/admin/blog') routeFile = './api/admin/blog.ts';
-        else if (pathname === '/api/admin/orders') routeFile = './api/admin/orders.ts';
-        else if (pathname === '/api/admin/audit') routeFile = './api/admin/audit.ts';
-        else if (pathname === '/api/signals/log') routeFile = './api/signals/log.ts';
-        else if (pathname === '/api/signals/settle') routeFile = './api/signals/settle.ts';
-        else if (pathname === '/api/signals/scan-access') routeFile = './api/signals/scan-access.ts';
-        else if (pathname === '/api/payments/billing') routeFile = './api/payments/billing.ts';
-        else if (pathname === '/api/payments/config-status') routeFile = './api/payments/config-status.ts';
-        else if (pathname === '/api/payments/create') routeFile = './api/payments/create.ts';
-        else if (pathname === '/api/payments/direct') routeFile = './api/payments/direct.ts';
-        else if (pathname === '/api/payments/ipn') routeFile = './api/payments/ipn.ts';
-        else if (pathname === '/api/payments/status') routeFile = './api/payments/status.ts';
-        else if (pathname === '/api/health') routeFile = './api/health.ts';
-        else if (pathname === '/api/admin/health') routeFile = './api/admin/health.ts';
-        else if (pathname === '/api/alerts') routeFile = './api/alerts/index.ts';
-        else if (pathname === '/api/alerts/evaluate') routeFile = './api/alerts/evaluate.ts';
-        else if (pathname === '/api/push/subscribe') routeFile = './api/push/subscribe.ts';
-        else if (pathname === '/api/cron/emails') routeFile = './api/cron/emails.ts';
-        else if (pathname === '/api/account/export') routeFile = './api/account/export.ts';
-        else if (pathname === '/api/account/delete') routeFile = './api/account/delete.ts';
-        else if (pathname === '/api/history/refresh') routeFile = './api/history/refresh.ts';
+        if (pathname === '/api/auth/register') routeFile = './api/_routes/auth/register.ts';
+        else if (pathname === '/api/admin/users') routeFile = './api/_routes/admin/users.ts';
+        else if (pathname === '/api/admin/vip-codes') routeFile = './api/_routes/admin/vip-codes.ts';
+        else if (pathname === '/api/admin/pricing') routeFile = './api/_routes/admin/pricing.ts';
+        else if (pathname === '/api/admin/settings' || pathname === '/api/settings') routeFile = './api/_routes/admin/settings.ts';
+        else if (pathname === '/api/admin/blog') routeFile = './api/_routes/admin/blog.ts';
+        else if (pathname === '/api/admin/orders') routeFile = './api/_routes/admin/orders.ts';
+        else if (pathname === '/api/admin/audit') routeFile = './api/_routes/admin/audit.ts';
+        else if (pathname === '/api/signals/log') routeFile = './api/_routes/signals/log.ts';
+        else if (pathname === '/api/signals/settle') routeFile = './api/_routes/signals/settle.ts';
+        else if (pathname === '/api/signals/scan-access') routeFile = './api/_routes/signals/scan-access.ts';
+        else if (pathname === '/api/payments/billing') routeFile = './api/_routes/payments/billing.ts';
+        else if (pathname === '/api/payments/config-status') routeFile = './api/_routes/payments/config-status.ts';
+        else if (pathname === '/api/payments/create') routeFile = './api/_routes/payments/create.ts';
+        else if (pathname === '/api/payments/direct') routeFile = './api/_routes/payments/direct.ts';
+        else if (pathname === '/api/payments/ipn') routeFile = './api/_routes/payments/ipn.ts';
+        else if (pathname === '/api/payments/status') routeFile = './api/_routes/payments/status.ts';
+        else if (pathname === '/api/health') routeFile = './api/_routes/health.ts';
+        else if (pathname === '/api/admin/health') routeFile = './api/_routes/admin/health.ts';
+        else if (pathname === '/api/alerts') routeFile = './api/_routes/alerts/index.ts';
+        else if (pathname === '/api/alerts/evaluate') routeFile = './api/_routes/alerts/evaluate.ts';
+        else if (pathname === '/api/push/subscribe') routeFile = './api/_routes/push/subscribe.ts';
+        else if (pathname === '/api/cron/emails') routeFile = './api/_routes/cron/emails.ts';
+        else if (pathname === '/api/account/export') routeFile = './api/_routes/account/export.ts';
+        else if (pathname === '/api/account/delete') routeFile = './api/_routes/account/delete.ts';
+        else if (pathname === '/api/history/refresh') routeFile = './api/_routes/history/refresh.ts';
 
         if (routeFile) {
           try {
