@@ -31,6 +31,7 @@ import {
   resolveAssetPipSpec,
 } from './instrumentMeta.ts';
 import { isSyntheticAsset } from '../services/symbolMap.ts';
+import { readScopedSignalHistory } from './historyStore.ts';
 
 export type { TimestampedTick, LiveRegimeInfo };
 
@@ -1713,11 +1714,20 @@ export function evaluateMultiWindowLiveConfirmation(
 export function computeSignalHistoryLearning(
   symbol: string,
   profile: 'BINARY_QUICK' | 'MT5',
-  timeframe: string
+  timeframe: string,
+  userId?: number | null
 ): HistoryLearningContext {
   try {
-    const raw = localStorage.getItem('pulsetrade_signal_history');
-    if (!raw) {
+    const items: Array<{
+      symbol?: string;
+      asset?: string;
+      profile?: string;
+      platformProfile?: string;
+      timeframe?: string;
+      outcome?: 'WIN' | 'LOSS' | 'PENDING' | 'WAIT' | string;
+      generatedAt?: number;
+    }> = readScopedSignalHistory(userId);
+    if (!items || items.length === 0) {
       return {
         totalRecent: 0,
         wins: 0,
@@ -1729,16 +1739,6 @@ export function computeSignalHistoryLearning(
         note: 'No recent actionable trades logged for this asset/profile yet (neutral baseline).',
       };
     }
-
-    const items: Array<{
-      symbol?: string;
-      asset?: string;
-      profile?: string;
-      platformProfile?: string;
-      timeframe?: string;
-      outcome?: 'WIN' | 'LOSS' | 'PENDING' | 'WAIT' | string;
-      generatedAt?: number;
-    }> = JSON.parse(raw);
 
     const targetKey = normalizeSpecKey(symbol) || symbol.toUpperCase().replace(/[^A-Z0-9_]/g, '');
 

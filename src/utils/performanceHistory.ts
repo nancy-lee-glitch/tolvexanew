@@ -64,6 +64,8 @@ export interface UserSignalHistoryRow {
   settled_reason: string | null;
   integrity_flagged: boolean;
   integrity_reason: string | null;
+  user_result?: 'WON' | 'LOST' | 'NOT_TAKEN' | null;
+  user_result_at?: string | null;
 }
 
 export interface MyHistoryFilter {
@@ -271,6 +273,45 @@ export function computeMyHistorySummary(rows: readonly UserSignalHistoryRow[]): 
     currentStreak,
     longestWinStreak,
     longestLossStreak,
+  };
+}
+
+export interface MyRecordedSummary {
+  totalMarked: number;
+  wonCount: number;
+  lostCount: number;
+  notTakenCount: number;
+  unmarkedCount: number;
+  selfReportedWinRatePct: number | null;
+}
+
+/**
+ * Computes the user's private self-recorded summary ONLY from `user_result`.
+ * Kept strictly separate from server-verified market statistics.
+ */
+export function computeMyRecordedSummary(rows: readonly UserSignalHistoryRow[]): MyRecordedSummary {
+  const actionable = rows.filter((r) => r.direction !== 'WAIT');
+  let wonCount = 0;
+  let lostCount = 0;
+  let notTakenCount = 0;
+  let unmarkedCount = 0;
+
+  for (const row of actionable) {
+    if (row.user_result === 'WON') wonCount += 1;
+    else if (row.user_result === 'LOST') lostCount += 1;
+    else if (row.user_result === 'NOT_TAKEN') notTakenCount += 1;
+    else unmarkedCount += 1;
+  }
+
+  const takenTotal = wonCount + lostCount;
+  return {
+    totalMarked: wonCount + lostCount + notTakenCount,
+    wonCount,
+    lostCount,
+    notTakenCount,
+    unmarkedCount,
+    selfReportedWinRatePct:
+      takenTotal > 0 ? parseFloat(((wonCount / takenTotal) * 100).toFixed(1)) : null,
   };
 }
 

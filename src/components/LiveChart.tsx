@@ -26,6 +26,7 @@ import {
   resolveChartEmptyOverlayState,
 } from '../utils/chartDiagnostics.ts';
 import { fetchUserAssetSignalMarkers } from '../utils/supabaseClient.ts';
+import { readScopedSignalHistory } from '../utils/historyStore.ts';
 import {
   buildHistoryMarkerOverlays,
   buildKeyLevelOverlays,
@@ -81,13 +82,16 @@ function formatRemainingMMSS(totalSec: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-function loadLocalVipHistoryForAsset(symbol: string, assetName: string, isVIP: boolean): ChartHistorySignalItem[] {
+function loadLocalVipHistoryForAsset(
+  symbol: string,
+  assetName: string,
+  isVIP: boolean,
+  userId?: number | null
+): ChartHistorySignalItem[] {
   if (!isVIP || typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem('pulsetrade_signal_history');
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as SignalHistoryItem[];
-    if (!Array.isArray(parsed)) return [];
+    const parsed = readScopedSignalHistory(userId);
+    if (!Array.isArray(parsed) || parsed.length === 0) return [];
     const targetNames = new Set([symbol, assetName].filter(Boolean).map((v) => v.toLowerCase()));
     const validDir = new Set(['CALL', 'PUT', 'BUY', 'SELL']);
     const items: ChartHistorySignalItem[] = [];
@@ -328,7 +332,7 @@ export function LiveChart({
 
     let cancelled = false;
     const targetSym = activeAsset.symbol;
-    const localItems = loadLocalVipHistoryForAsset(targetSym, activeAsset.name, true);
+    const localItems = loadLocalVipHistoryForAsset(targetSym, activeAsset.name, true, user?.id);
     setVipHistorySignals(localItems);
 
     if (user?.id) {

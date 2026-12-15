@@ -59,6 +59,10 @@ export interface SignalHistoryItem {
   settlementPrice?: number;
   rMultiple?: number | null;
   integrityFlagged?: boolean;
+  expiryEpoch?: number | null;
+  settledAt?: string | null;
+  userResult?: 'WON' | 'LOST' | 'NOT_TAKEN' | null;
+  userResultAt?: string | null;
 }
 
 export interface LiveRegimeInfo {

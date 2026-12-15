@@ -14,6 +14,7 @@ export const ROUTES: Record<string, RouteLoader> = {
   'admin/vip-codes': () => import('./_routes/admin/vip-codes.js'),
   'alerts': () => import('./_routes/alerts/index.js'),
   'alerts/evaluate': () => import('./_routes/alerts/evaluate.js'),
+  'auth/login': () => import('./_routes/auth/login.js'),
   'auth/register': () => import('./_routes/auth/register.js'),
   'cron/emails': () => import('./_routes/cron/emails.js'),
   'health': () => import('./_routes/health.js'),

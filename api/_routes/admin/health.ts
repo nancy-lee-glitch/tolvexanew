@@ -193,6 +193,7 @@ export function createAdminHealthHandler(overrideDeps?: {
           vapidPush: Boolean(vapid),
           smtpConfigured: isSmtpConfigured(),
           turnstileSecret: Boolean((process.env.TURNSTILE_SECRET_KEY || '').trim()),
+          siteUrl: Boolean((process.env.SITE_URL || '').trim()),
         },
         counts: {
           totalUsers: totalUsersRes.count ?? 0,

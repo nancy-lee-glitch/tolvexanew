@@ -29,6 +29,7 @@ interface AdminHealthPayload {
     vapidPush: boolean;
     smtpConfigured: boolean;
     turnstileSecret: boolean;
+    siteUrl?: boolean;
   };
   counts: {
     totalUsers: number;
@@ -89,6 +90,7 @@ export function AdminHealthTab() {
 
   const flagRows: Array<{ label: string; enabled: boolean }> = data
     ? [
+        { label: 'Site URL (SITE_URL)', enabled: Boolean(data.configFlags.siteUrl) },
         { label: 'NOWPayments API Key', enabled: data.configFlags.nowpaymentsApiKey },
         { label: 'NOWPayments IPN Secret', enabled: data.configFlags.nowpaymentsIpnSecret },
         { label: 'Supabase Service Role', enabled: data.configFlags.supabaseServiceRole },

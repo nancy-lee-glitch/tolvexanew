@@ -297,13 +297,14 @@ export async function signUpWithSupabase(
   password: string,
   username: string,
   vipKey?: string,
-  _extraCredits?: number,
+  referralCode?: string | number,
   turnstileToken?: string,
   website?: string
 ): Promise<{ success: boolean; user?: UserProfile; requireEmailConfirmation?: boolean; message: string }> {
   const trimmedEmail = (email || '').trim().toLowerCase();
   const trimmedUsername = (username || '').trim();
   const cleanPassword = password || '';
+  const cleanReferral = typeof referralCode === 'string' ? referralCode.trim().toUpperCase() : '';
 
   if (!trimmedUsername || trimmedUsername.length < 3) {
     return { success: false, message: 'Username must be at least 3 characters long.' };
@@ -329,6 +330,7 @@ export async function signUpWithSupabase(
       username: trimmedUsername,
       email: trimmedEmail,
       password: cleanPassword,
+      ...(cleanReferral ? { referralCode: cleanReferral } : {}),
       turnstileToken: turnstileToken || '',
       website: website || '',
     }),
@@ -341,30 +343,75 @@ export async function signUpWithSupabase(
     };
   }
 
-  if (regResult.data?.requireEmailConfirmation) {
+  const mustConfirm = regResult.data?.requireEmailConfirmation !== false;
+  if (mustConfirm) {
     return {
       success: true,
       requireEmailConfirmation: true,
-      message: regResult.data?.message || 'Account created! Please check your email to confirm your account before logging in.',
+      message:
+        regResult.data?.message ||
+        'Check your email (also Spam/Promotions). Click the link, then log in.',
     };
   }
 
-  // If email confirmation is disabled on the project, proceed to sign in
+  // Only auto-login when server explicitly reports requireEmailConfirmation === false
   const loginRes = await signInWithSupabase(trimmedEmail, cleanPassword);
   if (loginRes.success && vipKey && vipKey.trim()) {
     await redeemVipKeyWithSupabase(vipKey, loginRes.user || null);
   }
 
-  return loginRes;
+  return {
+    ...loginRes,
+    requireEmailConfirmation: false,
+  };
 }
 
 /**
- * Sign In existing user with email/username and password
+ * Resend signup confirmation email via Supabase Auth
+ */
+export async function resendConfirmationEmail(
+  email: string
+): Promise<{ success: boolean; message: string }> {
+  const trimmedEmail = (email || '').trim().toLowerCase();
+  if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    return { success: false, message: 'Please enter a valid email address.' };
+  }
+
+  const client = getSupabaseClient();
+  if (!client) {
+    return { success: false, message: 'Authentication service is unavailable.' };
+  }
+
+  try {
+    const { error } = await client.auth.resend({
+      type: 'signup',
+      email: trimmedEmail,
+    });
+    if (error) {
+      return {
+        success: false,
+        message: error.message || 'Unable to resend confirmation email right now.',
+      };
+    }
+    return {
+      success: true,
+      message: 'Confirmation email resent. Check your inbox and Spam/Promotions folder.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Unable to resend confirmation email right now.',
+    };
+  }
+}
+
+/**
+ * Sign In existing user via server-side /api/auth/login (supports username or email without exposing email)
  */
 export async function signInWithSupabase(
   identity: string,
   password: string
-): Promise<{ success: boolean; user?: UserProfile; message: string }> {
+): Promise<{ success: boolean; user?: UserProfile; emailNotConfirmed?: boolean; message: string }> {
   const trimmedIdentity = (identity || '').trim();
   const cleanPassword = password || '';
 
@@ -384,39 +431,45 @@ export async function signInWithSupabase(
   }
 
   try {
-    let emailToUse = trimmedIdentity.toLowerCase();
-
-    // If identity is a username, lookup associated email
-    if (!emailToUse.includes('@')) {
-      try {
-        const { data: match } = await client
-          .from('users')
-          .select('email')
-          .ilike('username', trimmedIdentity)
-          .limit(1)
-          .maybeSingle();
-        if (match?.email) {
-          emailToUse = match.email;
-        }
-      } catch {
-        // Proceed with identity
-      }
-    }
-
-    const { data: authData, error: authError } = await client.auth.signInWithPassword({
-      email: emailToUse,
-      password: cleanPassword,
+    const loginRes = await secureFetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identity: trimmedIdentity,
+        password: cleanPassword,
+      }),
     });
 
-    if (authError) {
-      if (authError.message.toLowerCase().includes('invalid login credentials')) {
-        return { success: false, message: 'Invalid email or password. Please verify your credentials.' };
-      }
-      return { success: false, message: authError.message };
+    if (!loginRes.ok) {
+      const code = loginRes.data?.code;
+      const errMsg = String(loginRes.error || loginRes.data?.error || 'Invalid username/email or password.');
+      const isUnconfirmed =
+        code === 'EMAIL_NOT_CONFIRMED' || errMsg.toLowerCase().includes('email not confirmed');
+      return {
+        success: false,
+        emailNotConfirmed: isUnconfirmed,
+        message: isUnconfirmed
+          ? 'Check your email (also Spam/Promotions). Click the link, then log in.'
+          : errMsg,
+      };
     }
 
-    if (!authData?.user) {
+    const accessToken = loginRes.data?.access_token;
+    const refreshToken = loginRes.data?.refresh_token;
+    if (!accessToken || !refreshToken) {
       return { success: false, message: 'Authentication failed. Please verify your credentials.' };
+    }
+
+    const { data: sessionData, error: sessionError } = await client.auth.setSession({
+      access_token: accessToken,
+      refresh_token: refreshToken,
+    });
+
+    if (sessionError || !sessionData?.user) {
+      return {
+        success: false,
+        message: sessionError?.message || 'Authentication failed. Please verify your credentials.',
+      };
     }
 
     // Fetch user row from public.users
@@ -425,7 +478,7 @@ export async function signInWithSupabase(
       const { data } = await client
         .from('users')
         .select('*')
-        .eq('auth_user_id', authData.user.id)
+        .eq('auth_user_id', sessionData.user.id)
         .limit(1)
         .maybeSingle();
       dbUser = data;
@@ -433,7 +486,7 @@ export async function signInWithSupabase(
       // Ignored
     }
 
-    const profile = mapToUserProfile(authData.user, dbUser);
+    const profile = mapToUserProfile(sessionData.user, dbUser);
     return {
       success: true,
       user: profile,
@@ -441,6 +494,36 @@ export async function signInWithSupabase(
     };
   } catch (err: any) {
     return { success: false, message: err?.message || 'Sign in request failed.' };
+  }
+}
+
+/**
+ * Claim one-time server-verified referral bonus credits after email confirmation & login.
+ */
+export async function claimReferralBonusWithSupabase(): Promise<{
+  granted: boolean;
+  creditsAdded: number;
+  newCredits?: number;
+}> {
+  const client = getSupabaseClient();
+  if (!client) return { granted: false, creditsAdded: 0 };
+
+  try {
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user) return { granted: false, creditsAdded: 0 };
+
+    const { data, error } = await client.rpc('claim_referral_bonus');
+    if (error || !data?.granted) {
+      return { granted: false, creditsAdded: 0 };
+    }
+
+    return {
+      granted: true,
+      creditsAdded: Number(data.credits_added || 0),
+      newCredits: typeof data.new_credits === 'number' ? data.new_credits : undefined,
+    };
+  } catch {
+    return { granted: false, creditsAdded: 0 };
   }
 }
 
@@ -1032,6 +1115,7 @@ export async function requestSignalSettlement(signalId?: string): Promise<{
     status: 'SETTLED' | 'ALREADY_SETTLED' | 'PENDING' | 'SKIPPED' | 'ERROR';
     outcome?: 'WIN' | 'LOSS' | 'DRAW' | null;
     settlementPrice?: number | null;
+    settledAt?: string | null;
     rMultiple?: number | null;
     integrityFlagged?: boolean;
     integrityReason?: string | null;
@@ -1069,7 +1153,12 @@ export async function requestSignalSettlement(signalId?: string): Promise<{
     return {
       ok: true,
       settledCount: Number(body.settledCount ?? 0),
-      results: Array.isArray(body.results) ? body.results : [],
+      results: Array.isArray(body.results)
+        ? body.results.map((r: any) => ({
+            ...r,
+            settledAt: r?.settledAt ?? null,
+          }))
+        : [],
     };
   } catch (err: any) {
     return {
@@ -1140,7 +1229,10 @@ export async function fetchPublicPerformanceStats(): Promise<{
 /**
  * Fetch the authenticated user's own signals with server-settled outcomes for "My history".
  */
-export async function fetchUserSignalHistory(userId: number): Promise<{
+export async function fetchUserSignalHistory(
+  userId: number,
+  limit: number = 500
+): Promise<{
   ok: boolean;
   rows: UserSignalHistoryRow[];
   error?: string;
@@ -1159,12 +1251,12 @@ export async function fetchUserSignalHistory(userId: number): Promise<{
     const { data, error } = await client
       .from('signals')
       .select(
-        'id, asset, timeframe, expiry, direction, profile, platform, entry_price, stop_loss, take_profit_1, strength, payout_pct, expiry_epoch, created_at, settled_at, outcome, settlement_price, r_multiple, settled_reason, integrity_flagged, integrity_reason'
+        'id, asset, timeframe, expiry, direction, profile, platform, entry_price, stop_loss, take_profit_1, strength, payout_pct, expiry_epoch, created_at, settled_at, outcome, settlement_price, r_multiple, settled_reason, integrity_flagged, integrity_reason, user_result, user_result_at'
       )
       .eq('user_id', userId)
       .neq('direction', 'WAIT')
       .order('created_at', { ascending: false })
-      .limit(500);
+      .limit(Math.max(1, Math.min(500, limit)));
 
     if (error) {
       return { ok: false, rows: [], error: error.message };
@@ -1211,6 +1303,11 @@ export async function fetchUserSignalHistory(userId: number): Promise<{
         settled_reason: r.settled_reason ? String(r.settled_reason) : null,
         integrity_flagged: Boolean(r.integrity_flagged),
         integrity_reason: r.integrity_reason ? String(r.integrity_reason) : null,
+        user_result:
+          r.user_result === 'WON' || r.user_result === 'LOST' || r.user_result === 'NOT_TAKEN'
+            ? r.user_result
+            : null,
+        user_result_at: r.user_result_at ? String(r.user_result_at) : null,
       };
     });
 
@@ -1221,6 +1318,44 @@ export async function fetchUserSignalHistory(userId: number): Promise<{
       rows: [],
       error: err?.message || 'Unable to load your signal history.',
     };
+  }
+}
+
+/**
+ * Save user's private self-reported result ('WON' | 'LOST' | 'NOT_TAKEN') via owner-only RPC set_my_trade_result.
+ */
+export async function setMyTradeResultWithSupabase(
+  signalId: string,
+  result: 'WON' | 'LOST' | 'NOT_TAKEN'
+): Promise<{
+  ok: boolean;
+  userResult?: 'WON' | 'LOST' | 'NOT_TAKEN';
+  userResultAt?: string;
+  error?: string;
+}> {
+  const client = getSupabaseClient();
+  if (!client) {
+    return { ok: false, error: 'Database client not connected.' };
+  }
+  try {
+    const { data: sessionData } = await client.auth.getSession();
+    if (!sessionData?.session?.user) {
+      return { ok: false, error: 'Sign in required.' };
+    }
+    const { data, error } = await client.rpc('set_my_trade_result', {
+      p_signal: signalId,
+      p_result: result,
+    });
+    if (error) {
+      return { ok: false, error: error.message || 'Unable to save your private record.' };
+    }
+    return {
+      ok: true,
+      userResult: result,
+      userResultAt: typeof data?.user_result_at === 'string' ? data.user_result_at : new Date().toISOString(),
+    };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Unable to save your private record.' };
   }
 }
 

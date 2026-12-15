@@ -238,6 +238,7 @@ export interface SettlementItemSummary {
   status: 'SETTLED' | 'ALREADY_SETTLED' | 'PENDING' | 'SKIPPED' | 'ERROR';
   outcome?: SettledOutcome | null;
   settlementPrice?: number | null;
+  settledAt?: string | null;
   rMultiple?: number | null;
   integrityFlagged?: boolean;
   integrityReason?: string | null;
@@ -334,6 +335,7 @@ export async function settleSingleSignalRecord(
       status: 'ALREADY_SETTLED',
       outcome: row.outcome,
       settlementPrice: row.settlement_price ?? null,
+      settledAt: row.settled_at ?? null,
       rMultiple: row.r_multiple ?? null,
       integrityFlagged: Boolean(row.integrity_flagged),
       integrityReason: row.integrity_reason ?? null,
@@ -431,7 +433,7 @@ export async function settleSingleSignalRecord(
       })
       .eq('id', row.id)
       .is('settled_at', null)
-      .select('id, outcome, settlement_price, r_multiple, integrity_flagged, integrity_reason')
+      .select('id, outcome, settlement_price, settled_at, r_multiple, integrity_flagged, integrity_reason')
       .maybeSingle();
 
     if (updateErr) {
@@ -446,7 +448,7 @@ export async function settleSingleSignalRecord(
     if (!updated) {
       const { data: existing } = await supabase
         .from('signals')
-        .select('id, outcome, settlement_price, r_multiple, integrity_flagged, integrity_reason')
+        .select('id, outcome, settlement_price, settled_at, r_multiple, integrity_flagged, integrity_reason')
         .eq('id', row.id)
         .maybeSingle();
       return {
@@ -454,6 +456,7 @@ export async function settleSingleSignalRecord(
         status: 'ALREADY_SETTLED',
         outcome: (existing?.outcome as SettledOutcome) ?? settled.outcome,
         settlementPrice: existing?.settlement_price ?? settled.settlementPrice ?? null,
+        settledAt: existing?.settled_at ?? settledAtIso,
         rMultiple: existing?.r_multiple ?? settled.rMultiple ?? null,
         integrityFlagged: Boolean(existing?.integrity_flagged ?? integrity.flagged),
         integrityReason: existing?.integrity_reason ?? integrity.reason,
@@ -466,6 +469,7 @@ export async function settleSingleSignalRecord(
       status: 'SETTLED',
       outcome: updated.outcome as SettledOutcome,
       settlementPrice: updated.settlement_price ?? settled.settlementPrice ?? null,
+      settledAt: updated.settled_at ?? settledAtIso,
       rMultiple: updated.r_multiple ?? settled.rMultiple ?? null,
       integrityFlagged: Boolean(updated.integrity_flagged),
       integrityReason: updated.integrity_reason ?? null,
@@ -552,7 +556,7 @@ export async function settleSingleSignalRecord(
     })
     .eq('id', row.id)
     .is('settled_at', null)
-    .select('id, outcome, settlement_price, r_multiple, integrity_flagged, integrity_reason')
+    .select('id, outcome, settlement_price, settled_at, r_multiple, integrity_flagged, integrity_reason')
     .maybeSingle();
 
   if (updateErr) {
@@ -566,7 +570,7 @@ export async function settleSingleSignalRecord(
   if (!updated) {
     const { data: existing } = await supabase
       .from('signals')
-      .select('id, outcome, settlement_price, r_multiple, integrity_flagged, integrity_reason')
+      .select('id, outcome, settlement_price, settled_at, r_multiple, integrity_flagged, integrity_reason')
       .eq('id', row.id)
       .maybeSingle();
     return {
@@ -574,6 +578,7 @@ export async function settleSingleSignalRecord(
       status: 'ALREADY_SETTLED',
       outcome: (existing?.outcome as SettledOutcome) ?? mt5Res.outcome,
       settlementPrice: existing?.settlement_price ?? mt5Res.settlementPrice ?? null,
+      settledAt: existing?.settled_at ?? settledAtIso,
       rMultiple: existing?.r_multiple ?? mt5Res.rMultiple ?? null,
       integrityFlagged: Boolean(existing?.integrity_flagged ?? integrity.flagged),
       integrityReason: existing?.integrity_reason ?? integrity.reason,
@@ -586,6 +591,7 @@ export async function settleSingleSignalRecord(
     status: 'SETTLED',
     outcome: updated.outcome as SettledOutcome,
     settlementPrice: updated.settlement_price ?? mt5Res.settlementPrice ?? null,
+    settledAt: updated.settled_at ?? settledAtIso,
     rMultiple: updated.r_multiple ?? mt5Res.rMultiple ?? null,
     integrityFlagged: Boolean(updated.integrity_flagged),
     integrityReason: updated.integrity_reason ?? null,

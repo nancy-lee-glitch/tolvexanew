@@ -98,9 +98,11 @@ import {
   getCurrentSupabaseUser,
   getSupabaseClient,
   deductCreditWithSupabase,
+  claimReferralBonusWithSupabase,
   fetchUpcomingMarketEvents,
   fetchJournalEntries,
 } from './utils/supabaseClient.ts';
+import { clearScopedSignalHistory } from './utils/historyStore.ts';
 
 const AdminCenter = React.lazy(() =>
   import('./components/AdminCenter.tsx').then((m) => ({ default: m.AdminCenter }))
@@ -211,9 +213,11 @@ export default function App() {
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
   const headerAssetPickerRef = useRef<HTMLDivElement | null>(null);
 
-  useFocusTrap(isHeaderAssetPickerOpen, headerAssetPickerRef, () =>
-    setIsHeaderAssetPickerOpen(false)
-  );
+  const closeHeaderAssetPicker = useCallback(() => {
+    setIsHeaderAssetPickerOpen(false);
+  }, []);
+
+  useFocusTrap(isHeaderAssetPickerOpen, headerAssetPickerRef, closeHeaderAssetPicker);
 
   // Broker & Referral Integration State
   const [brokersSettings, setBrokersSettings] = useState<BrokersSettings>(getBrokersSettings());
@@ -470,6 +474,8 @@ export default function App() {
   }));
   const currentPriceRef = useRef<number>(currentPrice);
   currentPriceRef.current = currentPrice;
+  const tickAgeSecondsRef = useRef<number | undefined>(tickAgeSeconds);
+  tickAgeSecondsRef.current = tickAgeSeconds;
 
   // Keep user risk limits synchronized with profile and browser events
   useEffect(() => {
@@ -545,6 +551,15 @@ export default function App() {
     setActiveChartSignal(null);
   }, []);
 
+  const handleFeedStatusChange = useCallback(
+    (active: boolean, status: string, ageSec?: number) => {
+      setIsFeedActive(active);
+      setFeedHealthStatus(status);
+      if (typeof ageSec === 'number') setTickAgeSeconds(ageSec);
+    },
+    []
+  );
+
   // Clear chart signal & context when active asset changes, and sync chart diagnostics symbol
   useEffect(() => {
     setActiveChartSignal(null);
@@ -589,7 +604,7 @@ export default function App() {
           asset: activeAsset,
           platformProfile: activeAnalysisProfile,
           feedStatus: feedHealthStatus,
-          tickAgeSeconds,
+          tickAgeSeconds: tickAgeSecondsRef.current,
           nowMs,
           marketContext: ctx,
           upcomingEvents: events,
@@ -625,7 +640,7 @@ export default function App() {
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [currentPage, activeAsset, activeAnalysisProfile, feedHealthStatus, tickAgeSeconds]);
+  }, [currentPage, activeAsset, activeAnalysisProfile, feedHealthStatus]);
 
   const liveBriefingConditions = useMemo<ConditionsAssessment>(() => {
     return assessConditions({
@@ -703,8 +718,26 @@ export default function App() {
   });
 
   // Check initial user authentication & VIP 30-day status via Supabase Auth
+  const referralClaimedUserRef = useRef<number | null>(null);
+  const currentUserIdRef = useRef<number | null>(null);
+  useEffect(() => {
+    currentUserIdRef.current = user?.id ?? null;
+  }, [user?.id]);
+
   useEffect(() => {
     let isMounted = true;
+
+    const claimPendingReferralIfAny = async (profile: UserProfile) => {
+      if (referralClaimedUserRef.current === profile.id) return;
+      referralClaimedUserRef.current = profile.id;
+      const claimRes = await claimReferralBonusWithSupabase();
+      if (isMounted && claimRes.granted && typeof claimRes.newCredits === 'number') {
+        setCredits(claimRes.newCredits);
+        setUser((prev) =>
+          prev && prev.id === profile.id ? { ...prev, credits: claimRes.newCredits! } : prev
+        );
+      }
+    };
 
     const checkAuthStatus = async () => {
       try {
@@ -713,6 +746,7 @@ export default function App() {
           setUser(supaUser);
           setCredits(supaUser.credits);
           setIsVIP(Boolean(supaUser.is_vip));
+          void claimPendingReferralIfAny(supaUser);
           return;
         }
       } catch {
@@ -736,9 +770,14 @@ export default function App() {
               setUser(freshUser);
               setCredits(freshUser.credits);
               setIsVIP(Boolean(freshUser.is_vip));
+              if (event === 'SIGNED_IN') {
+                void claimPendingReferralIfAny(freshUser);
+              }
             }
           }
         } else if (event === 'SIGNED_OUT') {
+          clearScopedSignalHistory(currentUserIdRef.current);
+          referralClaimedUserRef.current = null;
           setUser(null);
           setCredits(10);
           setIsVIP(false);
@@ -927,7 +966,7 @@ export default function App() {
     return false;
   };
 
-  const handleLogOutcome = (outcome: 'WIN' | 'LOSS', _signal: SignalData) => {
+  const handleLogOutcome = useCallback((outcome: 'WIN' | 'LOSS', _signal: SignalData) => {
     setStats((prev) => {
       const wins = outcome === 'WIN' ? prev.wins + 1 : prev.wins;
       const losses = outcome === 'LOSS' ? prev.losses + 1 : prev.losses;
@@ -935,9 +974,10 @@ export default function App() {
       const winRate = total > 0 ? parseFloat(((wins / total) * 100).toFixed(1)) : null;
       return { total, wins, losses, winRate };
     });
-  };
+  }, []);
 
   const handleUserUpdated = (updatedUser: UserProfile | null) => {
+    const previousUserId = user?.id ?? null;
     setUser(updatedUser);
     if (updatedUser) {
       setCredits(updatedUser.credits);
@@ -945,6 +985,8 @@ export default function App() {
       // Auto-route to Trading Cockpit as default post-login destination
       setCurrentPage('cockpit');
     } else {
+      clearScopedSignalHistory(previousUserId);
+      referralClaimedUserRef.current = null;
       setCredits(10);
       setIsVIP(false);
       try {
@@ -1458,11 +1500,7 @@ export default function App() {
                     onTicksUpdate={setLiveTicks}
                     isVIP={isVIP || Boolean(user?.is_vip)}
                     onOpenVipRadar={() => setIsVipRadarOpen(true)}
-                    onFeedStatusChange={(active, status, ageSec) => {
-                      setIsFeedActive(active);
-                      setFeedHealthStatus(status);
-                      if (typeof ageSec === 'number') setTickAgeSeconds(ageSec);
-                    }}
+                    onFeedStatusChange={handleFeedStatusChange}
                     user={user}
                     signal={cockpitTab === 'scanner' ? activeChartSignal : null}
                     marketContext={activeMarketContext}

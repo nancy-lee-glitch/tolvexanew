@@ -48,13 +48,24 @@ import {
   fetchBrokerAssetMeta,
   fetchInstrumentSpec,
   fetchUpcomingMarketEvents,
+  fetchUserSignalHistory,
   fetchUserTradingProfile,
   logSignalToSupabase,
   requestSignalSettlement,
   saveUserTradingProfile,
+  setMyTradeResultWithSupabase,
   type BrokerAssetMeta,
   type MarketEventRow,
 } from '../utils/supabaseClient.ts';
+import {
+  MAX_SCOPED_HISTORY_ITEMS,
+  MAX_SETTLEMENT_POLL_ATTEMPTS,
+  SETTLEMENT_POLL_INTERVAL_MS,
+  mergeServerAndLocalHistory,
+  readScopedSignalHistory,
+  runSettlementPollingPass,
+  writeScopedSignalHistory,
+} from '../utils/historyStore.ts';
 import {
   authorizeOrConsumeScan,
   fetchRemoteConditionsConfig,
@@ -244,14 +255,25 @@ export function SignalEngine({
     effectiveLimits
   );
 
+  const onLogOutcomeRef = useRef(onLogOutcome);
+  onLogOutcomeRef.current = onLogOutcome;
+  const onSignalOutputRef = useRef(onSignalOutput);
+  onSignalOutputRef.current = onSignalOutput;
+  const onMarketContextUpdateRef = useRef(onMarketContextUpdate);
+  onMarketContextUpdateRef.current = onMarketContextUpdate;
+  const onProfileChangeRef = useRef(onProfileChange);
+  onProfileChangeRef.current = onProfileChange;
+  const onConditionsChangeRef = useRef(onConditionsChange);
+  onConditionsChangeRef.current = onConditionsChange;
+
   const latestSymbolRef = useRef<string>(activeAsset?.symbol || '');
   useEffect(() => {
     latestSymbolRef.current = activeAsset?.symbol || '';
   }, [activeAsset?.symbol]);
 
   useEffect(() => {
-    onProfileChange?.(analysisProfile);
-  }, [analysisProfile, onProfileChange]);
+    onProfileChangeRef.current?.(analysisProfile);
+  }, [analysisProfile]);
 
   // Broker availability, payout metadata & OTC check
   const [brokerMeta, setBrokerMeta] = useState<BrokerAssetMeta>({
@@ -400,9 +422,9 @@ export function SignalEngine({
     hasLiveTickRef.current = false;
     lastTickTimeRef.current = Date.now();
     if (countdownRef.current) clearInterval(countdownRef.current);
-    onSignalOutput?.(null);
-    onMarketContextUpdate?.(null);
-  }, [activeAsset?.symbol, onSignalOutput, onMarketContextUpdate]);
+    onSignalOutputRef.current?.(null);
+    onMarketContextUpdateRef.current?.(null);
+  }, [activeAsset?.symbol]);
 
   // Proactively preload MarketContext when entering cockpit or switching asset so
   // ATR percentile, session profile quartile, and M15/H1/H4/D1 trends feed the conditions gate.
@@ -433,7 +455,7 @@ export function SignalEngine({
           d1Candles: d1C,
         });
         setMarketContext(ctx);
-        onMarketContextUpdate?.(ctx);
+        onMarketContextUpdateRef.current?.(ctx);
       })
       .catch(() => {})
       .finally(() => {
@@ -445,7 +467,7 @@ export function SignalEngine({
     return () => {
       cancelled = true;
     };
-  }, [activeAsset, onMarketContextUpdate]);
+  }, [activeAsset]);
 
   // Trading Conditions Gate config, daily loss limits, loss-streak break, and live 1s clock
   const [conditionsConfig, setConditionsConfig] = useState<ConditionsConfig>(() =>
@@ -601,24 +623,132 @@ export function SignalEngine({
   const countdownRef = useRef<NodeJS.Timeout | null>(null);
   const tradeTimerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Signal History tracking
-  const [signalHistory, setSignalHistory] = useState<SignalHistoryItem[]>(() => {
-    try {
-      const saved = localStorage.getItem('pulsetrade_signal_history');
-      if (saved) return JSON.parse(saved);
-    } catch {
-      // Storage unavailable
-    }
-    return [];
-  });
+  // Scoped Signal History tracking (never leaks across users or guest sessions)
+  const activeHistoryUserIdRef = useRef<number | null>(user?.id ?? null);
+  const settlementAttemptsRef = useRef<Map<string, number>>(new Map());
+  const settlementPollInFlightRef = useRef<boolean>(false);
+  const [savingResultId, setSavingResultId] = useState<string | null>(null);
+  const [signalHistory, setSignalHistory] = useState<SignalHistoryItem[]>(() =>
+    readScopedSignalHistory(user?.id ?? null)
+  );
+  const signalHistoryRef = useRef<SignalHistoryItem[]>(signalHistory);
+  signalHistoryRef.current = signalHistory;
 
   useEffect(() => {
-    try {
-      localStorage.setItem('pulsetrade_signal_history', JSON.stringify(signalHistory));
-    } catch {
-      // Storage unavailable
-    }
+    writeScopedSignalHistory(signalHistory, activeHistoryUserIdRef.current);
   }, [signalHistory]);
+
+  useEffect(() => {
+    const nextUid = user?.id ?? null;
+    if (activeHistoryUserIdRef.current !== nextUid) {
+      activeHistoryUserIdRef.current = nextUid;
+      settlementAttemptsRef.current.clear();
+      settlementTimersRef.current.forEach((id) => window.clearTimeout(id));
+      settlementTimersRef.current = [];
+      setSignalHistory(readScopedSignalHistory(nextUid));
+    }
+
+    if (!nextUid) return;
+
+    let cancelled = false;
+    fetchUserSignalHistory(nextUid, MAX_SCOPED_HISTORY_ITEMS)
+      .then((res) => {
+        if (cancelled || activeHistoryUserIdRef.current !== nextUid || !res.ok) return;
+        const localNow = readScopedSignalHistory(nextUid);
+        const merged = mergeServerAndLocalHistory(res.rows, localNow, MAX_SCOPED_HISTORY_ITEMS);
+        setSignalHistory(merged);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  // Automatic settlement polling on mount, login history merge, tab visibility, and every 60s
+  useEffect(() => {
+    const activeUid = user?.id ?? null;
+    if (!activeUid) return;
+
+    const pollOnce = async () => {
+      if (settlementPollInFlightRef.current || activeHistoryUserIdRef.current !== activeUid) return;
+      settlementPollInFlightRef.current = true;
+      try {
+        const currentItems = signalHistoryRef.current;
+        const pass = await runSettlementPollingPass({
+          items: currentItems,
+          attemptsBySignalId: settlementAttemptsRef.current,
+          requestSettle: (sid) => requestSignalSettlement(sid),
+          maxAttempts: MAX_SETTLEMENT_POLL_ATTEMPTS,
+        });
+        if (activeHistoryUserIdRef.current !== activeUid) return;
+        if (pass.newlySettled.length > 0) {
+          const updatedById = new Map(pass.items.map((it) => [it.id, it]));
+          setSignalHistory((prev) => prev.map((it) => updatedById.get(it.id) || it));
+          for (const settledEntry of pass.newlySettled) {
+            if (!settledEntry.item.integrityFlagged) {
+              onLogOutcomeRef.current(settledEntry.outcome === 'WIN' ? 'WIN' : 'LOSS', {
+                engine: settledEntry.item.platformProfile === 'MT5' ? 'mt5_v1' : 'binary_v1',
+                asset: settledEntry.item.asset,
+                platform: settledEntry.item.platform,
+                timeframe: settledEntry.item.timeframe,
+                direction: settledEntry.item.direction,
+                strength: settledEntry.item.strength || 'Medium',
+                trend: 'Neutral',
+                velocity: 'Server Settled',
+                generatedAt: settledEntry.item.generatedAt,
+                reasons: [],
+                entryPrice: settledEntry.item.entryPrice,
+                plainLanguageReason: '',
+                riskNote: '',
+                gatePassed: true,
+                status: 'READY',
+              });
+            }
+          }
+        }
+      } finally {
+        settlementPollInFlightRef.current = false;
+      }
+    };
+
+    pollOnce();
+    const intervalId = window.setInterval(pollOnce, SETTLEMENT_POLL_INTERVAL_MS);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        pollOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user?.id]);
+
+  const handleSetUserResult = async (
+    sig: SignalHistoryItem,
+    result: 'WON' | 'LOST' | 'NOT_TAKEN'
+  ) => {
+    if (!user?.id || !sig.serverSignalId || savingResultId) return;
+    setSavingResultId(sig.serverSignalId);
+    const res = await setMyTradeResultWithSupabase(sig.serverSignalId, result);
+    if (res.ok) {
+      setSignalHistory((prev) =>
+        prev.map((item) =>
+          item.serverSignalId === sig.serverSignalId || item.id === sig.id
+            ? {
+                ...item,
+                userResult: res.userResult ?? result,
+                userResultAt: res.userResultAt ?? new Date().toISOString(),
+              }
+            : item
+        )
+      );
+    }
+    setSavingResultId(null);
+  };
 
   const scheduleBinaryServerSettlement = (
     localHistoryId: string,
@@ -629,19 +759,43 @@ export function SignalEngine({
     retryCount = 0
   ) => {
     if (typeof window === 'undefined' || !serverSignalId) return;
+    const ownerUid = activeHistoryUserIdRef.current;
     const targetMs =
       typeof expiryEpochSec === 'number' && Number.isFinite(expiryEpochSec) && expiryEpochSec > 0
         ? expiryEpochSec * 1000 + 2500
         : Date.now() + ((fallbackExpirySec ?? 60) + 2) * 1000;
-    const delayMs = retryCount > 0 ? 6000 : Math.min(360_000, Math.max(2500, targetMs - Date.now()));
+    const delayMs =
+      retryCount === 0
+        ? Math.min(360_000, Math.max(2500, targetMs - Date.now()))
+        : retryCount < 3
+        ? 6000
+        : 30_000;
 
     const timerId = window.setTimeout(async () => {
       settlementTimersRef.current = settlementTimersRef.current.filter((t) => t !== timerId);
+      if (activeHistoryUserIdRef.current !== ownerUid) return;
+
+      const attemptsSoFar = settlementAttemptsRef.current.get(serverSignalId) ?? 0;
+      if (attemptsSoFar >= MAX_SETTLEMENT_POLL_ATTEMPTS) return;
+      settlementAttemptsRef.current.set(serverSignalId, attemptsSoFar + 1);
+
       const res = await requestSignalSettlement(serverSignalId);
       const match = res.results.find((r) => r.signalId === serverSignalId) || res.results[0];
-      if (!match) return;
+      if (!match) {
+        if (retryCount + 1 < MAX_SETTLEMENT_POLL_ATTEMPTS) {
+          scheduleBinaryServerSettlement(
+            localHistoryId,
+            serverSignalId,
+            expiryEpochSec,
+            fallbackExpirySec,
+            signalSnapshot,
+            retryCount + 1
+          );
+        }
+        return;
+      }
 
-      if (match.status === 'PENDING' && retryCount < 2) {
+      if (match.status === 'PENDING' && retryCount + 1 < MAX_SETTLEMENT_POLL_ATTEMPTS) {
         scheduleBinaryServerSettlement(
           localHistoryId,
           serverSignalId,
@@ -666,6 +820,7 @@ export function SignalEngine({
                   outcome: settledOutcome,
                   settlementPrice:
                     typeof match.settlementPrice === 'number' ? match.settlementPrice : item.settlementPrice,
+                  settledAt: match.settledAt ?? item.settledAt ?? new Date().toISOString(),
                   rMultiple: typeof match.rMultiple === 'number' ? match.rMultiple : item.rMultiple,
                   integrityFlagged: Boolean(match.integrityFlagged),
                 }
@@ -673,7 +828,7 @@ export function SignalEngine({
           )
         );
         if (!match.integrityFlagged && signalSnapshot) {
-          onLogOutcome(settledOutcome === 'WIN' ? 'WIN' : 'LOSS', signalSnapshot);
+          onLogOutcomeRef.current(settledOutcome === 'WIN' ? 'WIN' : 'LOSS', signalSnapshot);
         }
       }
     }, delayMs);
@@ -807,8 +962,8 @@ export function SignalEngine({
   );
 
   useEffect(() => {
-    onConditionsChange?.(conditionsAssessment);
-  }, [conditionsAssessment, onConditionsChange]);
+    onConditionsChangeRef.current?.(conditionsAssessment);
+  }, [conditionsAssessment]);
 
   const conditionsReasonKey = useMemo(
     () => conditionsAssessment.reasons.map((r) => r.code).join(','),
@@ -1263,7 +1418,12 @@ export function SignalEngine({
           feedSource: binaryRes.feedSource,
           inputsSnapshot: binaryRes.inputsSnapshot,
           conditionsOverride: overrideMeta?.overridden ? overrideMeta : undefined,
-          entryPrice: binaryRes.entryPrice ?? (currentPrice || 0),
+          entryPrice:
+            currentPriceRef.current > 0
+              ? currentPriceRef.current
+              : tsTicks.length > 0 && tsTicks[tsTicks.length - 1]?.price > 0
+              ? tsTicks[tsTicks.length - 1].price
+              : binaryRes.entryPrice ?? (currentPrice || 0),
           plainLanguageReason: binaryBelowMinStrength
             ? MIN_STRENGTH_WAIT_REASON
             : consistentBinaryWaitReason || binaryRes.reasons.join(' '),
@@ -1288,7 +1448,7 @@ export function SignalEngine({
             if (latestSymbolRef.current !== targetSymbol) return;
             const ctx = computeMarketContext({
               asset: activeAsset,
-              currentPrice: binaryRes.entryPrice ?? (currentPrice || 0),
+              currentPrice: mappedSignal.entryPrice || (currentPrice || 0),
               m15Candles,
               h1Candles: h1C,
               h4Candles: h4C,
@@ -1321,9 +1481,10 @@ export function SignalEngine({
             timeframe: binaryRes.expiry,
             expiry: binaryRes.expiry,
             direction: binaryRes.direction,
-            entryPrice: mappedSignal.entryPrice || currentPrice,
+            entryPrice: mappedSignal.entryPrice || currentPriceRef.current || currentPrice,
             strength: binaryRes.strength,
             generatedAt: Date.now(),
+            expiryEpoch: Math.floor(Date.now() / 1000) + (binaryRes.expirySeconds ?? 60),
             outcome: 'PENDING',
             sparkline: safeTicks.slice(-10),
           };
@@ -1356,7 +1517,13 @@ export function SignalEngine({
             if (ack.ok && ack.signalId) {
               setSignalHistory((prev) =>
                 prev.map((item) =>
-                  item.id === historyItem.id ? { ...item, serverSignalId: ack.signalId } : item
+                  item.id === historyItem.id
+                    ? {
+                        ...item,
+                        serverSignalId: ack.signalId,
+                        expiryEpoch: ack.expiryEpoch ?? item.expiryEpoch ?? null,
+                      }
+                    : item
                 )
               );
               scheduleBinaryServerSettlement(
@@ -1502,7 +1669,8 @@ export function SignalEngine({
       const historyLearning = computeSignalHistoryLearning(
         activeAsset.symbol || activeAsset.name,
         'MT5',
-        mt5Res.timeframe
+        mt5Res.timeframe,
+        user?.id ?? null
       );
 
       const engineActionable = mt5Res.direction === 'BUY' || mt5Res.direction === 'SELL';
@@ -1793,6 +1961,7 @@ export function SignalEngine({
                         typeof match.settlementPrice === 'number'
                           ? match.settlementPrice
                           : item.settlementPrice,
+                      settledAt: match.settledAt ?? item.settledAt ?? new Date().toISOString(),
                       rMultiple: typeof match.rMultiple === 'number' ? match.rMultiple : item.rMultiple,
                       integrityFlagged: Boolean(match.integrityFlagged),
                     }
@@ -3005,6 +3174,9 @@ export function SignalEngine({
         signals={signalHistory}
         activeAsset={activeAsset}
         onOpenMyHistory={onOpenMyHistory}
+        isAuthenticated={Boolean(user)}
+        onSetUserResult={handleSetUserResult}
+        savingResultId={savingResultId}
       />
     </div>
   );

@@ -910,6 +910,62 @@ export function AdminCenter({
     }
   };
 
+  // J6: Read-only boolean Setup check inside Admin Settings (Branding tab)
+  const [setupCheck, setSetupCheck] = useState<{
+    loading: boolean;
+    error: string | null;
+    checkedAt: string | null;
+    configFlags: {
+      siteUrl?: boolean;
+      turnstileSecret?: boolean;
+      cronSecret?: boolean;
+      smtpConfigured?: boolean;
+      supabaseServiceRole?: boolean;
+    } | null;
+  }>({
+    loading: false,
+    error: null,
+    checkedAt: null,
+    configFlags: null,
+  });
+
+  const loadSetupCheck = async () => {
+    setSetupCheck((prev) => ({ ...prev, loading: true, error: null }));
+    try {
+      const res = await fetch('/api/admin/health', {
+        method: 'GET',
+        headers: getAuthHeaders(),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json?.ok) {
+        setSetupCheck((prev) => ({
+          ...prev,
+          loading: false,
+          error: json?.error || `Could not check server configuration (${res.status})`,
+        }));
+        return;
+      }
+      setSetupCheck({
+        loading: false,
+        error: null,
+        checkedAt: typeof json.checkedAt === 'string' ? json.checkedAt : null,
+        configFlags: json.configFlags || null,
+      });
+    } catch (err: any) {
+      setSetupCheck((prev) => ({
+        ...prev,
+        loading: false,
+        error: err?.message || 'Unable to load setup check.',
+      }));
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'branding') {
+      loadSetupCheck();
+    }
+  }, [activeTab]);
+
   const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -3460,6 +3516,72 @@ export function AdminCenter({
                 {conditionsStatus.text}
               </div>
             )}
+          </div>
+
+          {/* Setup check (read-only booleans only, never exposes values) */}
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3 mt-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="space-y-0.5">
+                <h4 className="text-xs font-black text-white uppercase tracking-wider">
+                  Setup check
+                </h4>
+                <p className="text-[11px] text-slate-400 font-sans">
+                  Read-only boolean status showing whether required deployment settings are configured. Secret values are never shown.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={loadSetupCheck}
+                disabled={setupCheck.loading}
+                className="min-h-[44px] sm:min-h-[36px] py-1.5 px-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold text-xs rounded-lg transition cursor-pointer shrink-0 disabled:opacity-50"
+              >
+                {setupCheck.loading ? 'Checking...' : 'Refresh setup check'}
+              </button>
+            </div>
+
+            {setupCheck.error && (
+              <div className="text-xs px-3 py-2 rounded-xl bg-rose-950/30 border border-rose-500/40 text-rose-300">
+                {setupCheck.error}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {(
+                [
+                  { label: 'SITE_URL set', enabled: Boolean(setupCheck.configFlags?.siteUrl), serverBacked: true },
+                  { label: 'TURNSTILE_SECRET_KEY set', enabled: Boolean(setupCheck.configFlags?.turnstileSecret), serverBacked: true },
+                  {
+                    label: 'VITE_TURNSTILE_SITE_KEY present in build',
+                    enabled: Boolean(((import.meta as any).env?.VITE_TURNSTILE_SITE_KEY || '').trim()),
+                    serverBacked: false,
+                  },
+                  { label: 'CRON_SECRET set', enabled: Boolean(setupCheck.configFlags?.cronSecret), serverBacked: true },
+                  { label: 'SMTP/Resend set', enabled: Boolean(setupCheck.configFlags?.smtpConfigured), serverBacked: true },
+                  { label: 'Supabase service key set', enabled: Boolean(setupCheck.configFlags?.supabaseServiceRole), serverBacked: true },
+                ] as const
+              ).map((item) => {
+                const isKnown = !item.serverBacked || setupCheck.configFlags !== null;
+                return (
+                  <div
+                    key={item.label}
+                    className="bg-slate-900 border border-slate-800 rounded-xl px-3 py-2.5 flex items-center justify-between gap-2"
+                  >
+                    <span className="text-xs text-slate-200 font-sans">{item.label}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded font-bold text-[10px] shrink-0 ${
+                        !isKnown
+                          ? 'bg-slate-800 text-slate-400'
+                          : item.enabled
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'bg-amber-950/40 text-amber-300 border border-amber-500/40'
+                      }`}
+                    >
+                      {!isKnown ? 'CHECKING' : item.enabled ? 'SET' : 'MISSING'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </form>
       )}

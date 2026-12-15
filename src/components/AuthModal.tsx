@@ -8,11 +8,19 @@ import {
   signUpWithSupabase,
   signInWithSupabase,
   signOutSupabase,
+  resendConfirmationEmail,
+  claimReferralBonusWithSupabase,
   redeemVipKeyWithSupabase,
   sendPasswordResetEmail,
   updateUserPassword,
 } from '../utils/supabaseClient.ts';
-import { DEFAULT_BROKERS_SETTINGS, getBrokersSettings, getAuthHeaders } from '../utils/siteConfigManager.ts';
+import {
+  DEFAULT_BROKERS_SETTINGS,
+  fetchRemoteBrokersSettings,
+  getBrokersSettings,
+  getAuthHeaders,
+} from '../utils/siteConfigManager.ts';
+import { clearScopedSignalHistory } from '../utils/historyStore.ts';
 import { getBrandSnapshot } from '../utils/brand.ts';
 import { DERIV_SESSION_TOKEN_KEY } from '../services/derivFeed.ts';
 import { useFocusTrap } from '../utils/useFocusTrap.ts';
@@ -92,6 +100,10 @@ export function AuthModal({
   const [honeypot, setHoneypot] = useState('');
   const [turnstileToken, setTurnstileToken] = useState('');
   const [emailConfirmationRequired, setEmailConfirmationRequired] = useState(false);
+  const [resendTargetEmail, setResendTargetEmail] = useState('');
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [liveBrokersSettings, setLiveBrokersSettings] = useState(() => getBrokersSettings());
   const turnstileContainerRef = React.useRef<HTMLDivElement>(null);
   const authDialogRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(true, authDialogRef, onClose);
@@ -148,7 +160,21 @@ export function AuthModal({
       .catch(() => {});
   }, [user?.id, currentMode]);
 
-  const brokersSettings = getBrokersSettings();
+  React.useEffect(() => {
+    fetchRemoteBrokersSettings()
+      .then((s) => setLiveBrokersSettings(s))
+      .catch(() => {});
+  }, [currentMode]);
+
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const brokersSettings = liveBrokersSettings;
 
   // Cloudflare Turnstile initialization
   React.useEffect(() => {
@@ -239,36 +265,38 @@ export function AuthModal({
     setSuccessMessage(null);
 
     try {
-      let extraCredits = 0;
-      const cleanRef = referralCode.trim().toUpperCase();
-      const defaultRef = DEFAULT_BROKERS_SETTINGS.referralBonus.referralCode;
-      const targetRef = (brokersSettings.referralBonus.referralCode || defaultRef).toUpperCase();
-
-      if (brokersSettings.referralBonus.enabled && (cleanRef === targetRef || cleanRef === defaultRef || cleanRef === 'DERIV')) {
-        extraCredits = brokersSettings.referralBonus.extraCredits || 5;
-      }
+      const submittedRef = brokersSettings.referralBonus.enabled ? referralCode.trim() : '';
 
       const res = await signUpWithSupabase(
         email,
         password,
         username,
         vipKey.trim(),
-        extraCredits,
+        submittedRef,
         turnstileToken,
         honeypot
       );
 
       if (res.success) {
         if (res.requireEmailConfirmation) {
+          setResendTargetEmail(email.trim().toLowerCase());
           setEmailConfirmationRequired(true);
-          setSuccessMessage('Account created! Please check your email to confirm your registration before signing in.');
+          setErrorMessage(null);
+          setSuccessMessage(null);
         } else if (res.user) {
-          if (extraCredits > 0) {
-            setSuccessMessage(`Account created! You received 10 starter credits + ${extraCredits} referral bonus credits! Total: ${10 + extraCredits} CR.`);
+          const claimRes = await claimReferralBonusWithSupabase();
+          const finalUser =
+            claimRes.granted && typeof claimRes.newCredits === 'number'
+              ? { ...res.user, credits: claimRes.newCredits }
+              : res.user;
+          if (claimRes.granted && claimRes.creditsAdded > 0) {
+            setSuccessMessage(
+              `Account created! +${claimRes.creditsAdded} bonus credits added.`
+            );
           } else {
             setSuccessMessage(res.message);
           }
-          onUserUpdated(res.user);
+          onUserUpdated(finalUser);
           setTimeout(() => {
             setCurrentMode('profile');
           }, 1200);
@@ -283,6 +311,33 @@ export function AuthModal({
     }
   };
 
+  const handleResendConfirmation = async () => {
+    if (resendCooldown > 0 || resendingEmail) return;
+    const target = (resendTargetEmail || email || (identity.includes('@') ? identity : '')).trim().toLowerCase();
+    if (!target || !target.includes('@')) {
+      setErrorMessage('Enter the email address you registered with to resend the confirmation link.');
+      return;
+    }
+
+    setResendingEmail(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    try {
+      const res = await resendConfirmationEmail(target);
+      if (res.success) {
+        setSuccessMessage(res.message);
+        setResendCooldown(60);
+      } else {
+        setErrorMessage(res.message);
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Unable to resend confirmation email right now.');
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
@@ -290,15 +345,32 @@ export function AuthModal({
     setSuccessMessage(null);
 
     try {
-      // Direct Supabase Auth (supports email OR username)
       const res = await signInWithSupabase(identity, password);
 
       if (res.success && res.user) {
-        setSuccessMessage('Authentication successful!');
-        onUserUpdated(res.user);
+        const claimRes = await claimReferralBonusWithSupabase();
+        const finalUser =
+          claimRes.granted && typeof claimRes.newCredits === 'number'
+            ? { ...res.user, credits: claimRes.newCredits }
+            : res.user;
+
+        if (claimRes.granted && claimRes.creditsAdded > 0) {
+          setSuccessMessage(
+            `Authentication successful! +${claimRes.creditsAdded} bonus credits added`
+          );
+        } else {
+          setSuccessMessage('Authentication successful!');
+        }
+        onUserUpdated(finalUser);
         setTimeout(() => {
           setCurrentMode('profile');
         }, 800);
+      } else if (res.emailNotConfirmed) {
+        const cleanId = identity.trim().toLowerCase();
+        setResendTargetEmail(cleanId.includes('@') ? cleanId : '');
+        setEmailConfirmationRequired(true);
+        setErrorMessage(null);
+        setSuccessMessage(null);
       } else {
         setErrorMessage(res.message || 'Invalid username/email or password.');
       }
@@ -334,6 +406,7 @@ export function AuthModal({
   };
 
   const handleLogout = async () => {
+    const previousUserId = user?.id ?? null;
     try {
       await signOutSupabase();
     } catch (err: any) {
@@ -346,6 +419,7 @@ export function AuthModal({
       // Silently handled
     }
 
+    clearScopedSignalHistory(previousUserId);
     onUserUpdated(null);
     setCurrentMode('login');
     setSuccessMessage('Logged out safely.');
@@ -638,63 +712,101 @@ export function AuthModal({
           </div>
         )}
 
-        {/* MODE: REGISTER */}
-        {currentMode === 'register' && (
-          emailConfirmationRequired ? (
-            <div className="bg-emerald-950/40 border border-emerald-500/40 rounded-2xl p-5 text-center space-y-4">
-              <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center mx-auto text-2xl font-mono">
-                ✉️
+        {/* EMAIL CONFIRMATION REQUIRED SCREEN (after registration or unconfirmed login) */}
+        {(currentMode === 'register' || currentMode === 'login') && emailConfirmationRequired && (
+          <div className="bg-emerald-950/40 border border-emerald-500/40 rounded-2xl p-5 text-center space-y-4">
+            <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center mx-auto text-2xl font-mono">
+              ✉️
+            </div>
+            <div className="space-y-2">
+              <h3 className="font-bold text-white text-base font-mono">Confirm Your Email</h3>
+              <p className="text-sm text-slate-200 font-sans leading-relaxed">
+                Check your email (also Spam/Promotions). Click the link, then log in.
+              </p>
+              {resendTargetEmail && (
+                <p className="text-xs text-emerald-300 font-mono break-all">{resendTargetEmail}</p>
+              )}
+            </div>
+
+            {!resendTargetEmail && (
+              <div className="text-left space-y-1">
+                <label htmlFor="auth-resend-email" className="block text-xs font-mono uppercase text-slate-300">
+                  Your account email
+                </label>
+                <input
+                  id="auth-resend-email"
+                  type="email"
+                  value={resendTargetEmail}
+                  onChange={(e) => setResendTargetEmail(e.target.value)}
+                  placeholder="trader@domain.com"
+                  className="w-full min-h-[44px] bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-sm text-white font-mono focus:border-emerald-500 focus:outline-none"
+                />
               </div>
-              <div className="space-y-1">
-                <h3 className="font-bold text-white text-base font-mono">Confirm Your Email Address</h3>
-                <p className="text-xs text-slate-300 font-sans leading-relaxed">
-                  We sent a confirmation link to <strong className="text-emerald-400">{email}</strong>. Please check your inbox and verify your address before logging in.
-                </p>
-              </div>
-              <div className="p-3 bg-slate-950/70 border border-slate-800 rounded-xl text-[11px] text-slate-400 font-mono text-left space-y-1">
-                <div>• Verification ensures honest ownership of your trading records.</div>
-                <div>• Once confirmed, log in to claim your 10 free algorithmic computation credits.</div>
-              </div>
+            )}
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={handleResendConfirmation}
+                disabled={resendCooldown > 0 || resendingEmail}
+                className="w-full min-h-[44px] py-3 px-4 bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 font-bold text-xs font-mono uppercase rounded-xl transition disabled:opacity-50 cursor-pointer"
+              >
+                {resendingEmail
+                  ? 'Sending confirmation email...'
+                  : resendCooldown > 0
+                  ? `Resend confirmation email (${resendCooldown}s)`
+                  : 'Resend confirmation email'}
+              </button>
+
               <button
                 type="button"
                 onClick={() => {
                   setEmailConfirmationRequired(false);
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
                   setCurrentMode('login');
-                  setIdentity(email);
+                  if (resendTargetEmail && !identity) {
+                    setIdentity(resendTargetEmail);
+                  }
                   setPassword('');
                 }}
-                className="w-full py-3.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs font-mono uppercase rounded-xl transition shadow-lg shadow-emerald-500/20 cursor-pointer"
+                className="w-full min-h-[44px] py-3 px-4 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs font-mono uppercase rounded-xl transition shadow-lg shadow-emerald-500/20 cursor-pointer"
               >
-                Proceed to Sign In →
+                Back to log in
               </button>
             </div>
-          ) : (
-            <form onSubmit={handleRegister} className="space-y-3.5">
-              {/* Bot defense honeypot */}
-              <div style={{ display: 'none' }} aria-hidden="true">
-                <input
-                  type="text"
-                  name="website"
-                  tabIndex={-1}
-                  autoComplete="off"
-                  value={honeypot}
-                  onChange={(e) => setHoneypot(e.target.value)}
-                />
-              </div>
+          </div>
+        )}
 
-              {/* Admin-Configured Referral Bonus Promo Banner */}
-              {brokersSettings.referralBonus.enabled && (
-                <div className="p-3 bg-gradient-to-r from-amber-500/15 via-amber-600/10 to-slate-950 border border-amber-500/30 rounded-2xl space-y-1">
-                  <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs font-mono">
-                    <span>🎁</span>
-                    <span>Partner Referral Promo: +{brokersSettings.referralBonus.extraCredits} Extra Credits</span>
-                  </div>
-                  <p className="text-[11px] text-slate-300 leading-snug font-sans">
-                    {brokersSettings.referralBonus.message ||
-                      `Sign up using the partner referral link or enter code ${brokersSettings.referralBonus.referralCode || DEFAULT_BROKERS_SETTINGS.referralBonus.referralCode} to receive +${brokersSettings.referralBonus.extraCredits} bonus credits!`}
-                  </p>
+        {/* MODE: REGISTER */}
+        {currentMode === 'register' && !emailConfirmationRequired && (
+          <form onSubmit={handleRegister} className="space-y-3.5">
+            {/* Bot defense honeypot */}
+            <div style={{ display: 'none' }} aria-hidden="true">
+              <input
+                type="text"
+                name="website"
+                tabIndex={-1}
+                autoComplete="off"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+              />
+            </div>
+
+            {/* Admin-Configured Referral Bonus Promo Banner */}
+            {brokersSettings.referralBonus.enabled && (
+              <div className="p-3 bg-gradient-to-r from-amber-500/15 via-amber-600/10 to-slate-950 border border-amber-500/30 rounded-2xl space-y-1">
+                <div className="flex items-center gap-1.5 text-amber-300 font-bold text-xs font-mono">
+                  <span>🎁</span>
+                  <span>
+                    Partner Referral Bonus: +{Math.min(20, Math.max(1, brokersSettings.referralBonus.extraCredits || 5))} Extra Credits
+                  </span>
                 </div>
-              )}
+                <p className="text-xs text-slate-300 leading-snug font-sans">
+                  Have a partner code? Enter it below for +{Math.min(20, Math.max(1, brokersSettings.referralBonus.extraCredits || 5))} extra credits (added after you confirm your email).
+                </p>
+              </div>
+            )}
 
               <div>
                 <label htmlFor="auth-reg-username" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">
@@ -768,27 +880,31 @@ export function AuthModal({
                 </div>
               </div>
 
-              {/* Referral / Partner Promo Code */}
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label htmlFor="auth-reg-referral" className="text-xs font-mono uppercase text-slate-300 tracking-wider">
-                    Referral / Affiliate Code (Optional)
-                  </label>
-                  {brokersSettings.referralBonus.enabled && (
+              {/* Referral / Partner Promo Code (hidden completely when disabled) */}
+              {brokersSettings.referralBonus.enabled && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label htmlFor="auth-reg-referral" className="text-xs font-mono uppercase text-slate-300 tracking-wider">
+                      Partner Code (Optional)
+                    </label>
                     <span className="text-xs font-mono text-amber-300 font-bold">
-                      +{brokersSettings.referralBonus.extraCredits} Extra CR
+                      +{Math.min(20, Math.max(1, brokersSettings.referralBonus.extraCredits || 5))} Extra CR
                     </span>
-                  )}
+                  </div>
+                  <input
+                    id="auth-reg-referral"
+                    type="text"
+                    maxLength={32}
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                    placeholder="Enter partner code (or leave blank)"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-amber-300 font-mono focus:border-amber-500 focus:outline-none uppercase"
+                  />
+                  <p className="text-xs text-slate-400 font-sans mt-1 leading-snug">
+                    Have a partner code? Enter it for +{Math.min(20, Math.max(1, brokersSettings.referralBonus.extraCredits || 5))} extra credits (added after you confirm your email)
+                  </p>
                 </div>
-                <input
-                  id="auth-reg-referral"
-                  type="text"
-                  value={referralCode}
-                  onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
-                  placeholder={`e.g. ${brokersSettings.referralBonus.referralCode || DEFAULT_BROKERS_SETTINGS.referralBonus.referralCode} (or leave blank)`}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-amber-300 font-mono focus:border-amber-500 focus:outline-none uppercase"
-                />
-              </div>
+              )}
 
               {/* VIP Activation Pass */}
               <div className="bg-slate-950/70 border border-amber-500/30 rounded-xl p-3 space-y-1.5">
@@ -807,7 +923,7 @@ export function AuthModal({
                   className="w-full bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs text-amber-200 font-mono focus:border-amber-400 focus:outline-none uppercase"
                 />
                 <p className="text-[10px] text-slate-400 leading-tight">
-                  Enter a 30-day VIP activation key to instantly unlock unlimited signals. If left blank, you will receive 10 free starter credits!
+                  Enter a 30-day VIP activation key to instantly unlock unlimited signals. If left blank, you will receive welcome starter credits.
                 </p>
               </div>
 
@@ -835,31 +951,29 @@ export function AuthModal({
               <button
                 type="submit"
                 disabled={loading || !ageConfirmed}
-                className="w-full py-3.5 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-sm font-mono rounded-xl transition shadow-lg shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
+                className="w-full min-h-[44px] py-3.5 bg-gradient-to-r from-emerald-500 to-teal-400 hover:from-emerald-400 hover:to-teal-300 text-slate-950 font-black text-sm font-mono rounded-xl transition shadow-lg shadow-emerald-500/20 disabled:opacity-50 cursor-pointer"
               >
-                {loading
-                  ? 'Creating Trader Account...'
-                  : brokersSettings.referralBonus.enabled && referralCode.trim()
-                  ? `Get Started & Claim ${10 + brokersSettings.referralBonus.extraCredits} Free Credits →`
-                  : 'Get Started & Claim 10 Free Credits →'}
+                {loading ? 'Creating Trader Account...' : 'Create Free Account →'}
               </button>
 
               <div className="text-center text-xs font-mono text-slate-400 pt-1">
                 Already have an account?{' '}
                 <button
                   type="button"
-                  onClick={() => setCurrentMode('login')}
+                  onClick={() => {
+                    setEmailConfirmationRequired(false);
+                    setCurrentMode('login');
+                  }}
                   className="text-emerald-400 hover:underline font-bold"
                 >
                   Sign In
                 </button>
               </div>
             </form>
-          )
         )}
 
         {/* MODE: LOGIN */}
-        {currentMode === 'login' && (
+        {currentMode === 'login' && !emailConfirmationRequired && (
           <form onSubmit={handleLogin} className="space-y-3.5">
             <div>
               <label htmlFor="auth-login-identity" className="block text-xs font-mono uppercase text-slate-300 tracking-wider mb-1">

@@ -17,6 +17,7 @@ function apiDevMiddleware(): Plugin {
 
         let routeFile = '';
         if (pathname === '/api/auth/register') routeFile = './api/_routes/auth/register.ts';
+        else if (pathname === '/api/auth/login') routeFile = './api/_routes/auth/login.ts';
         else if (pathname === '/api/admin/users') routeFile = './api/_routes/admin/users.ts';
         else if (pathname === '/api/admin/vip-codes') routeFile = './api/_routes/admin/vip-codes.ts';
         else if (pathname === '/api/admin/pricing') routeFile = './api/_routes/admin/pricing.ts';
@@ -165,10 +166,21 @@ export default defineConfig(() => {
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react/jsx-runtime', 'react/jsx-dev-runtime'],
     },
     optimizeDeps: {
-      include: ['react', 'react-dom', 'react-dom/client'],
+      include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        '@sentry/react',
+        'lucide-react',
+        'lightweight-charts',
+        '@supabase/supabase-js',
+        'zod',
+      ],
     },
     build: {
       sourcemap: 'hidden' as const,

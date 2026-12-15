@@ -166,6 +166,7 @@ export default async function handler(req: any, res: any) {
         'credit_costs',
         'scanner_limits',
         'maintenance_banner',
+        'brokers_settings',
       ]);
     }
 

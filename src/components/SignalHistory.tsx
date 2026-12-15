@@ -1,11 +1,18 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import type { SignalHistoryItem, AssetConfig } from '../types.ts';
 import { formatDistanceUnitWord, resolveAssetPipSpec } from '../utils/instrumentMeta.ts';
+import { formatTimeHHMM, getSignalStatusLabel } from '../utils/historyStore.ts';
 
 interface SignalHistoryProps {
   signals: SignalHistoryItem[];
   activeAsset: AssetConfig;
   onOpenMyHistory?: () => void;
+  isAuthenticated?: boolean;
+  onSetUserResult?: (
+    sig: SignalHistoryItem,
+    result: 'WON' | 'LOST' | 'NOT_TAKEN'
+  ) => Promise<void> | void;
+  savingResultId?: string | null;
 }
 
 export type HistoryFilterTab = 'ALL' | 'WON' | 'LOST';
@@ -20,9 +27,35 @@ export function formatHistoryHorizonLabel(timeframe: string): string {
   return tf.toUpperCase();
 }
 
-export function SignalHistory({ signals, activeAsset, onOpenMyHistory }: SignalHistoryProps) {
+export function doesUserResultDifferFromMarket(
+  userResult: 'WON' | 'LOST' | 'NOT_TAKEN' | null | undefined,
+  serverOutcome: SignalHistoryItem['outcome'],
+  integrityFlagged?: boolean
+): boolean {
+  if (integrityFlagged) return false;
+  if (userResult !== 'WON' && userResult !== 'LOST') return false;
+  if (serverOutcome === 'WIN') return userResult === 'LOST';
+  if (serverOutcome === 'LOSS' || serverOutcome === 'DRAW') return userResult === 'WON';
+  return false;
+}
+
+export function SignalHistory({
+  signals,
+  activeAsset,
+  onOpenMyHistory,
+  isAuthenticated = false,
+  onSetUserResult,
+  savingResultId = null,
+}: SignalHistoryProps) {
   const [filterTab, setFilterTab] = useState<HistoryFilterTab>('ALL');
   const [visibleCount, setVisibleCount] = useState<number>(10);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const t = window.setInterval(() => setNowTick(Date.now()), 15_000);
+    return () => window.clearInterval(t);
+  }, []);
 
   // Filter out any non-actionable WAIT signals (Strict Rule: never record WAIT as win/loss)
   const actionableSignals = useMemo(() => {
@@ -34,7 +67,9 @@ export function SignalHistory({ signals, activeAsset, onOpenMyHistory }: SignalH
   // Compute session stats from server-settled outcomes (DRAW counts as loss)
   const { wins, losses, draws, winRateStr } = useMemo(() => {
     const logged = actionableSignals.filter(
-      (s) => s.outcome === 'WIN' || s.outcome === 'LOSS' || s.outcome === 'DRAW'
+      (s) =>
+        !s.integrityFlagged &&
+        (s.outcome === 'WIN' || s.outcome === 'LOSS' || s.outcome === 'DRAW')
     );
     const w = logged.filter((s) => s.outcome === 'WIN').length;
     const d = logged.filter((s) => s.outcome === 'DRAW').length;
@@ -48,9 +83,11 @@ export function SignalHistory({ signals, activeAsset, onOpenMyHistory }: SignalH
   const filteredList = useMemo(() => {
     switch (filterTab) {
       case 'WON':
-        return actionableSignals.filter((s) => s.outcome === 'WIN');
+        return actionableSignals.filter((s) => !s.integrityFlagged && s.outcome === 'WIN');
       case 'LOST':
-        return actionableSignals.filter((s) => s.outcome === 'LOSS' || s.outcome === 'DRAW');
+        return actionableSignals.filter(
+          (s) => !s.integrityFlagged && (s.outcome === 'LOSS' || s.outcome === 'DRAW')
+        );
       case 'ALL':
       default:
         return actionableSignals;
@@ -175,7 +212,9 @@ export function SignalHistory({ signals, activeAsset, onOpenMyHistory }: SignalH
               </span>
             </h3>
             <p className="text-[11px] text-slate-400">
-              Server-verified outcomes from Deriv feed (ties settle as DRAW &amp; count as a loss)
+              {isAuthenticated
+                ? 'Server-verified outcomes from Deriv feed (ties settle as DRAW & count as a loss)'
+                : 'Sign in to verify and settle signals on the server from Deriv market data.'}
             </p>
           </div>
         </div>
@@ -263,167 +302,220 @@ export function SignalHistory({ signals, activeAsset, onOpenMyHistory }: SignalH
             const isWin = sig.outcome === 'WIN';
             const isLoss = sig.outcome === 'LOSS';
             const isDraw = sig.outcome === 'DRAW';
-            const isInTrade = sig.outcome === 'IN_TRADE';
             const profileLabel = sig.platformProfile === 'MT5' ? 'MetaTrader 5' : 'Quick Expiry';
             const rowSpec = resolveAssetPipSpec({ symbol: sig.asset, name: sig.asset });
+            const statusText = getSignalStatusLabel(sig, isAuthenticated, nowTick);
+            const hasUserResultConflict = doesUserResultDifferFromMarket(
+              sig.userResult,
+              sig.outcome,
+              sig.integrityFlagged
+            );
+            const canMarkMyResult = Boolean(
+              isAuthenticated && sig.serverSignalId && onSetUserResult && sig.direction !== 'WAIT'
+            );
+            const isSavingThis = Boolean(sig.serverSignalId && savingResultId === sig.serverSignalId);
 
             return (
               <div
                 key={sig.id || index}
-                className="bg-slate-950 border border-slate-800 hover:border-slate-700 transition rounded-xl p-3 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs"
+                className="bg-slate-950 border border-slate-800 hover:border-slate-700 transition rounded-xl p-3 space-y-2.5 text-xs"
               >
-                {/* 1. Asset & Direction */}
-                <div className="flex items-center gap-3 min-w-[170px]">
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
-                      isCall
-                        ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
-                        : 'bg-rose-500/15 border border-rose-500/30 text-rose-400'
-                    }`}
-                  >
-                    {isCall ? (
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18" />
-                      </svg>
-                    ) : (
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-                      </svg>
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  {/* 1. Asset & Direction */}
+                  <div className="flex items-center gap-3 min-w-[170px]">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-xs shrink-0 ${
+                        isCall
+                          ? 'bg-emerald-500/15 border border-emerald-500/30 text-emerald-400'
+                          : 'bg-rose-500/15 border border-rose-500/30 text-rose-400'
+                      }`}
+                    >
+                      {isCall ? (
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M5 10l7-7m0 0l7 7m-7-7v18" />
+                        </svg>
+                      ) : (
+                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2.5" d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                        </svg>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-white text-xs">{sig.asset}</span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-semibold border border-slate-700">
+                          {formatHistoryHorizonLabel(sig.expiry || sig.timeframe)}
+                        </span>
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
+                          {profileLabel}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
+                        <span className={isCall ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                          {sig.direction}
+                        </span>
+                        <span>&bull;</span>
+                        <span className="text-slate-500">{formatTime(sig.generatedAt)}</span>
+                        <span>&bull;</span>
+                        <span className="text-slate-300">
+                          {sig.direction === 'WAIT'
+                            ? 'WAIT (No trade)'
+                            : sig.strength
+                            ? `Strength: ${sig.strength}`
+                            : 'Recorded'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Entry Strike & Target / Exit */}
+                  <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
+                    <div>
+                      <span className="text-[10px] text-slate-500 block uppercase">Entry</span>
+                      <span className="font-bold text-slate-100">{sig.entryPrice.toFixed(rowSpec.decimals)}</span>
+                    </div>
+                    {sig.targetPrice && (
+                      <div>
+                        <span className="text-[10px] text-slate-500 block uppercase">Target</span>
+                        <span className="font-bold text-amber-300/90">{sig.targetPrice.toFixed(rowSpec.decimals)}</span>
+                      </div>
+                    )}
+                    {typeof sig.settlementPrice === 'number' && Number.isFinite(sig.settlementPrice) && (
+                      <div>
+                        <span className="text-[10px] text-slate-500 block uppercase">Exit</span>
+                        <span className="font-bold text-slate-200">{sig.settlementPrice.toFixed(rowSpec.decimals)}</span>
+                        {sig.settledAt && (
+                          <span className="block text-[10px] text-slate-400">
+                            {formatTimeHHMM(sig.settledAt)}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
 
-                  <div>
+                  {/* 3. Sparkline Chart Visualization */}
+                  <div className="hidden sm:block">
+                    {renderSparkline(sig.sparkline, sig.entryPrice, sig.direction, sig.outcome)}
+                  </div>
+
+                  {/* 4. Server-Verified Outcome Badge (read-only) */}
+                  <div className="flex flex-col items-start md:items-end gap-1 shrink-0 tabular-nums">
+                    {(() => {
+                      const rowUnit = rowSpec.distanceUnit;
+                      const unitWord = typeof sig.pipDiff === 'number' ? formatDistanceUnitWord(sig.pipDiff, rowUnit) : rowUnit;
+                      const diffLabel =
+                        typeof sig.pipDiff === 'number'
+                          ? rowUnit === 'price'
+                            ? `${sig.pipDiff > 0 ? '+' : ''}${(sig.pipDiff * rowSpec.pipSize).toFixed(rowSpec.decimals)}`
+                            : `${sig.pipDiff > 0 ? '+' : ''}${sig.pipDiff} ${unitWord}`
+                          : '';
+                      const rLabel =
+                        typeof sig.rMultiple === 'number' && Number.isFinite(sig.rMultiple)
+                          ? `${sig.rMultiple >= 0 ? '+' : ''}${sig.rMultiple.toFixed(2)}R`
+                          : '';
+
+                      if (sig.integrityFlagged) {
+                        return (
+                          <div
+                            title="Entry price deviated > 0.3 ATR from Deriv market price; excluded from stats"
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-300 text-[11px] font-bold"
+                          >
+                            <span>Server result: FLAGGED (EXCLUDED)</span>
+                          </div>
+                        );
+                      }
+                      if (isWin) {
+                        return (
+                          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-black">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
+                            </svg>
+                            <span>Server result: WON</span>
+                            {(rLabel || diffLabel) && (
+                              <span className="text-[10px] opacity-85">({rLabel || diffLabel})</span>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (isDraw) {
+                        return (
+                          <div
+                            title="Settlement price matched entry price. Ties settle as DRAW and count as a loss."
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 border border-rose-500/30 text-rose-300 text-xs font-bold"
+                          >
+                            <span>Server result: DRAW (LOSS)</span>
+                          </div>
+                        );
+                      }
+                      if (isLoss) {
+                        return (
+                          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-black">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                            <span>Server result: LOST</span>
+                            {(rLabel || diffLabel) && (
+                              <span className="text-[10px] opacity-85">({rLabel || diffLabel})</span>
+                            )}
+                          </div>
+                        );
+                      }
+                      return (
+                        <span
+                          title="Evaluated objectively on the server from Deriv feed at expiry or TP1/SL"
+                          className="text-[11px] px-2.5 py-1 rounded-lg bg-slate-800 text-slate-200 border border-slate-700"
+                        >
+                          {statusText}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                </div>
+
+                {/* Private Self-Reported Trade Result Row */}
+                {canMarkMyResult && (
+                  <div className="pt-2 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <span className="text-[11px] text-slate-400 font-sans block">
+                        Your own record (private, not verified)
+                      </span>
+                      {hasUserResultConflict && (
+                        <span className="text-[11px] text-amber-300 font-sans block">
+                          Your result differs from the market result (broker price/timing can differ)
+                        </span>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-bold text-white text-xs">{sig.asset}</span>
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 font-semibold border border-slate-700">
-                        {formatHistoryHorizonLabel(sig.expiry || sig.timeframe)}
-                      </span>
-                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">
-                        {profileLabel}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
-                      <span className={isCall ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                        {sig.direction}
-                      </span>
-                      <span>&bull;</span>
-                      <span className="text-slate-500">{formatTime(sig.generatedAt)}</span>
-                      <span>&bull;</span>
-                      <span className="text-slate-300">
-                        {sig.direction === 'WAIT'
-                          ? 'WAIT (No trade)'
-                          : sig.strength
-                          ? `Strength: ${sig.strength}`
-                          : 'Recorded'}
-                      </span>
+                      {(
+                        [
+                          { id: 'WON', label: 'I won', activeCls: 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300' },
+                          { id: 'LOST', label: 'I lost', activeCls: 'bg-rose-500/20 border-rose-500/50 text-rose-300' },
+                          { id: 'NOT_TAKEN', label: "I didn't take it", activeCls: 'bg-slate-700 border-slate-500 text-white' },
+                        ] as const
+                      ).map((opt) => {
+                        const isSelected = sig.userResult === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            disabled={isSavingThis}
+                            onClick={() => onSetUserResult?.(sig, opt.id)}
+                            aria-pressed={isSelected}
+                            className={`min-h-[44px] px-3 py-1.5 rounded-lg border text-[11px] font-bold transition cursor-pointer disabled:opacity-60 ${
+                              isSelected
+                                ? opt.activeCls
+                                : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-600 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
-                </div>
-
-                {/* 2. Entry Strike & Target / Settlement */}
-                <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
-                  <div>
-                    <span className="text-[10px] text-slate-500 block uppercase">Entry</span>
-                    <span className="font-bold text-slate-100">{sig.entryPrice.toFixed(rowSpec.decimals)}</span>
-                  </div>
-                  {sig.targetPrice && (
-                    <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Target</span>
-                      <span className="font-bold text-amber-300/90">{sig.targetPrice.toFixed(rowSpec.decimals)}</span>
-                    </div>
-                  )}
-                  {typeof sig.settlementPrice === 'number' && Number.isFinite(sig.settlementPrice) && (
-                    <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Exit</span>
-                      <span className="font-bold text-slate-200">{sig.settlementPrice.toFixed(rowSpec.decimals)}</span>
-                    </div>
-                  )}
-                </div>
-
-                {/* 3. Sparkline Chart Visualization */}
-                <div className="hidden sm:block">
-                  {renderSparkline(sig.sparkline, sig.entryPrice, sig.direction, sig.outcome)}
-                </div>
-
-                {/* 4. Server-Verified Outcome Badge (read-only) */}
-                <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                  {(() => {
-                    const rowUnit = rowSpec.distanceUnit;
-                    const unitWord = typeof sig.pipDiff === 'number' ? formatDistanceUnitWord(sig.pipDiff, rowUnit) : rowUnit;
-                    const diffLabel =
-                      typeof sig.pipDiff === 'number'
-                        ? rowUnit === 'price'
-                          ? `${sig.pipDiff > 0 ? '+' : ''}${(sig.pipDiff * rowSpec.pipSize).toFixed(rowSpec.decimals)}`
-                          : `${sig.pipDiff > 0 ? '+' : ''}${sig.pipDiff} ${unitWord}`
-                        : '';
-                    const rLabel =
-                      typeof sig.rMultiple === 'number' && Number.isFinite(sig.rMultiple)
-                        ? `${sig.rMultiple >= 0 ? '+' : ''}${sig.rMultiple.toFixed(2)}R`
-                        : '';
-
-                    if (sig.integrityFlagged) {
-                      return (
-                        <div
-                          title="Entry price deviated > 0.3 ATR from Deriv market price; excluded from stats"
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/40 border border-amber-500/40 text-amber-300 text-[11px] font-bold"
-                        >
-                          <span>FLAGGED (EXCLUDED)</span>
-                        </div>
-                      );
-                    }
-                    if (isWin) {
-                      return (
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 text-xs font-black">
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-                          </svg>
-                          <span>WON</span>
-                          {(rLabel || diffLabel) && (
-                            <span className="text-[10px] opacity-85">({rLabel || diffLabel})</span>
-                          )}
-                        </div>
-                      );
-                    }
-                    if (isDraw) {
-                      return (
-                        <div
-                          title="Settlement price matched entry price. Ties settle as DRAW and count as a loss."
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 border border-rose-500/30 text-rose-300 text-xs font-bold"
-                        >
-                          <span>DRAW (LOSS)</span>
-                        </div>
-                      );
-                    }
-                    if (isLoss) {
-                      return (
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/15 border border-rose-500/30 text-rose-400 text-xs font-black">
-                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M6 18L18 6M6 6l12 12" />
-                          </svg>
-                          <span>LOST</span>
-                          {(rLabel || diffLabel) && (
-                            <span className="text-[10px] opacity-85">({rLabel || diffLabel})</span>
-                          )}
-                        </div>
-                      );
-                    }
-                    if (isInTrade) {
-                      return (
-                        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold">
-                          <span>IN TRADE</span>
-                        </div>
-                      );
-                    }
-                    return (
-                      <span
-                        title="Evaluated objectively on the server from Deriv feed at expiry or TP1/SL"
-                        className="text-[10px] px-2.5 py-1 rounded bg-slate-800 text-slate-300 border border-slate-700"
-                      >
-                        PENDING &bull; Server settles
-                      </span>
-                    );
-                  })()}
-                </div>
+                )}
               </div>
             );
           })}

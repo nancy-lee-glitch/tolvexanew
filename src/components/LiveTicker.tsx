@@ -79,6 +79,13 @@ export function LiveTicker({
   const currentPriceRef = useRef<number | null>(null);
   const feedServiceRef = useRef<DerivFeedService | null>(null);
 
+  const onPriceUpdateRef = useRef(onPriceUpdate);
+  onPriceUpdateRef.current = onPriceUpdate;
+  const onTicksUpdateRef = useRef(onTicksUpdate);
+  onTicksUpdateRef.current = onTicksUpdate;
+  const onFeedStatusChangeRef = useRef(onFeedStatusChange);
+  onFeedStatusChangeRef.current = onFeedStatusChange;
+
   // Keep a mutable ref to activeAsset to avoid stale callback closures
   const activeAssetRef = useRef<AssetConfig>(activeAsset);
   useEffect(() => {
@@ -98,15 +105,15 @@ export function LiveTicker({
       setCurrentPrice(initialP);
       setPrevPrice(initialP);
       historyRef.current = [...existing];
-      onPriceUpdate?.(initialP);
-      onTicksUpdate?.([...existing]);
+      onPriceUpdateRef.current?.(initialP);
+      onTicksUpdateRef.current?.([...existing]);
     } else {
       currentPriceRef.current = null;
       setCurrentPrice(null);
       setPrevPrice(null);
       historyRef.current = [];
     }
-  }, [activeAsset.symbol, onPriceUpdate, onTicksUpdate]);
+  }, [activeAsset.symbol]);
 
   // Process live incoming tick: strictly verified from Deriv WebSocket feed
   const handleLiveTick = useCallback(
@@ -138,15 +145,15 @@ export function LiveTicker({
       currentPriceRef.current = newPrice;
       setPrevPrice(prev);
       setCurrentPrice(newPrice);
-      onPriceUpdate?.(newPrice);
+      onPriceUpdateRef.current?.(newPrice);
 
       historyRef.current.push(newPrice);
       if (historyRef.current.length > 120) {
         historyRef.current.shift();
       }
-      onTicksUpdate?.([...historyRef.current]);
+      onTicksUpdateRef.current?.([...historyRef.current]);
     },
-    [onPriceUpdate, onTicksUpdate]
+    []
   );
 
   // Connect Deriv WebSocket Feed via singleton service
@@ -166,12 +173,12 @@ export function LiveTicker({
         if (prices.length > 0) {
           const safeHistory = prices.slice(-120);
           historyRef.current = safeHistory;
-          onTicksUpdate?.([...safeHistory]);
+          onTicksUpdateRef.current?.([...safeHistory]);
 
           const latest = prices[prices.length - 1];
           currentPriceRef.current = latest;
           setCurrentPrice(latest);
-          onPriceUpdate?.(latest);
+          onPriceUpdateRef.current?.(latest);
 
           const seedCount = Math.min(60, prices.length);
           const seedSlice = prices.slice(-seedCount);
@@ -192,7 +199,7 @@ export function LiveTicker({
         setLastTickAgeSec(ageSec);
         setActiveEndpointUrl(endpoint);
         const isLive = status === 'LIVE' && ageSec <= 6;
-        onFeedStatusChange?.(isLive, status, ageSec);
+        onFeedStatusChangeRef.current?.(isLive, status, ageSec);
       },
     });
 
@@ -202,7 +209,7 @@ export function LiveTicker({
         feedServiceRef.current = null;
       }
     };
-  }, [activeAsset.symbol, handleLiveTick, onFeedStatusChange, onPriceUpdate, onTicksUpdate]);
+  }, [activeAsset.symbol, handleLiveTick]);
 
   // Manual Reconnect Trigger
   const handleManualRetry = () => {

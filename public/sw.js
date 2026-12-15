@@ -25,7 +25,14 @@ function shouldBypassCache(url, method) {
   const pathname = (url.pathname || '').toLowerCase();
   const hostname = (url.hostname || '').toLowerCase();
 
-  // Never cache /api endpoints or Supabase endpoints/requests
+  // Never cache Vite dev modules or /api endpoints or Supabase endpoints/requests
+  if (
+    pathname.startsWith('/node_modules/') ||
+    pathname.startsWith('/src/') ||
+    pathname.startsWith('/@')
+  ) {
+    return true;
+  }
   if (pathname === '/api' || pathname.startsWith('/api/')) return true;
   if (
     hostname.includes('supabase.co') ||
