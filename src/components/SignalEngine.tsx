@@ -12,6 +12,7 @@ import type {
   ConfluenceFactorItem,
   MultiWindowConfirmation,
   HistoryLearningContext,
+  LongerBinaryExpiry,
   SignalStrength,
 } from '../types.ts';
 import { playCallAudioChime, playPutAudioChime } from '../utils/audio.ts';
@@ -61,6 +62,7 @@ import {
   MAX_SCOPED_HISTORY_ITEMS,
   MAX_SETTLEMENT_POLL_ATTEMPTS,
   SETTLEMENT_POLL_INTERVAL_MS,
+  formatTimeHHMMSS,
   mergeServerAndLocalHistory,
   readScopedSignalHistory,
   runSettlementPollingPass,
@@ -93,9 +95,15 @@ import { SignalHistory } from './SignalHistory.tsx';
 import type { EngineChartSignal } from '../utils/chartOverlays.ts';
 import {
   MIN_STRENGTH_WAIT_REASON,
+  SIGNAL_INFO_DISCLAIMER,
   buildResultView,
   isStrengthBelowMinimum,
 } from '../utils/resultView.ts';
+import { buildTradeChecklist } from '../utils/checklist.ts';
+import {
+  isHorizonVerifiedPositive,
+  isLongerBinaryHorizon,
+} from '../utils/researchResultsLoader.ts';
 import {
   assessConditions,
   pickConsistentWaitReason,
@@ -152,6 +160,20 @@ export const BINARY_HORIZONS: Array<{
   { id: '5m', label: '5 MIN', sub: '5 min expiry', desc: '5m M5 + M15 trend expiry', seconds: 300 },
 ];
 
+export const BINARY_LONGER_HORIZONS: Array<{
+  id: '5m' | LongerBinaryExpiry;
+  label: string;
+  sub: string;
+  desc: string;
+  seconds: number;
+}> = [
+  { id: '5m', label: '5 MIN', sub: '5 min expiry', desc: '5m M5 + M15 trend expiry', seconds: 300 },
+  { id: '10m', label: '10 MIN', sub: '10 min expiry', desc: '10m H1 + M15 aligned expiry', seconds: 600 },
+  { id: '15m', label: '15 MIN', sub: '15 min expiry', desc: '15m H1 + M15 aligned expiry', seconds: 900 },
+  { id: '30m', label: '30 MIN', sub: '30 min expiry', desc: '30m H1 + M15 aligned expiry', seconds: 1800 },
+  { id: '60m', label: '60 MIN', sub: '60 min expiry', desc: '60m H1 + M15 aligned expiry', seconds: 3600 },
+];
+
 export const MT5_HORIZONS: Array<{
   id: 'M15' | 'H1';
   label: string;
@@ -168,6 +190,10 @@ const BINARY_EXPIRY_SEC_MAP: Record<BinaryExpiry, number> = {
   '3m': 180,
   '4m': 240,
   '5m': 300,
+  '10m': 600,
+  '15m': 900,
+  '30m': 1800,
+  '60m': 3600,
 };
 
 export function SignalEngine({
@@ -750,6 +776,68 @@ export function SignalEngine({
     setSavingResultId(null);
   };
 
+  const scheduleEntryLockRefresh = (
+    localHistoryId: string,
+    serverSignalId: string,
+    entryEpochSec?: number | null,
+    attempt = 0
+  ) => {
+    if (typeof window === 'undefined' || !serverSignalId || attempt >= 3) return;
+    const ownerUid = activeHistoryUserIdRef.current;
+    const targetMs =
+      typeof entryEpochSec === 'number' && Number.isFinite(entryEpochSec) && entryEpochSec > 0
+        ? entryEpochSec * 1000 + 800
+        : Date.now() + 6800;
+    const delayMs = attempt === 0 ? Math.max(800, targetMs - Date.now()) : 2500;
+
+    const timerId = window.setTimeout(async () => {
+      settlementTimersRef.current = settlementTimersRef.current.filter((t) => t !== timerId);
+      if (activeHistoryUserIdRef.current !== ownerUid) return;
+
+      const res = await requestSignalSettlement(serverSignalId);
+      const match = res.results.find((r) => r.signalId === serverSignalId) || res.results[0];
+      if (!match) {
+        scheduleEntryLockRefresh(localHistoryId, serverSignalId, entryEpochSec, attempt + 1);
+        return;
+      }
+
+      if (typeof match.entryPrice === 'number' && match.entryPrice > 0) {
+        const nextEntryPrice = match.entryPrice;
+        const nextEntrySource = match.entrySource ?? undefined;
+        const nextEntryEpoch = match.entryEpoch ?? undefined;
+
+        setSignalHistory((prev) =>
+          prev.map((item) =>
+            item.id === localHistoryId || item.serverSignalId === serverSignalId
+              ? {
+                  ...item,
+                  entryEpoch: nextEntryEpoch ?? item.entryEpoch,
+                  entryPrice: nextEntryPrice,
+                  entrySource: nextEntrySource ?? item.entrySource,
+                }
+              : item
+          )
+        );
+        setSignal((prev) =>
+          prev && (prev.serverSignalId === serverSignalId || (nextEntryEpoch && prev.entryEpoch === nextEntryEpoch))
+            ? {
+                ...prev,
+                entryEpoch: nextEntryEpoch ?? prev.entryEpoch,
+                entryPrice: nextEntryPrice,
+                entrySource: nextEntrySource ?? prev.entrySource,
+              }
+            : prev
+        );
+      }
+
+      if (match.entrySource !== 'server' && attempt + 1 < 3) {
+        scheduleEntryLockRefresh(localHistoryId, serverSignalId, entryEpochSec, attempt + 1);
+      }
+    }, delayMs);
+
+    settlementTimersRef.current.push(timerId);
+  };
+
   const scheduleBinaryServerSettlement = (
     localHistoryId: string,
     serverSignalId: string,
@@ -763,10 +851,10 @@ export function SignalEngine({
     const targetMs =
       typeof expiryEpochSec === 'number' && Number.isFinite(expiryEpochSec) && expiryEpochSec > 0
         ? expiryEpochSec * 1000 + 2500
-        : Date.now() + ((fallbackExpirySec ?? 60) + 2) * 1000;
+        : Date.now() + ((fallbackExpirySec ?? 60) + 8) * 1000;
     const delayMs =
       retryCount === 0
-        ? Math.min(360_000, Math.max(2500, targetMs - Date.now()))
+        ? Math.min(3_900_000, Math.max(2500, targetMs - Date.now()))
         : retryCount < 3
         ? 6000
         : 30_000;
@@ -796,6 +884,20 @@ export function SignalEngine({
       }
 
       if (match.status === 'PENDING' && retryCount + 1 < MAX_SETTLEMENT_POLL_ATTEMPTS) {
+        if (typeof match.entryPrice === 'number' && match.entryPrice > 0) {
+          setSignalHistory((prev) =>
+            prev.map((item) =>
+              item.id === localHistoryId || item.serverSignalId === serverSignalId
+                ? {
+                    ...item,
+                    entryEpoch: match.entryEpoch ?? item.entryEpoch,
+                    entryPrice: match.entryPrice!,
+                    entrySource: match.entrySource ?? item.entrySource,
+                  }
+                : item
+            )
+          );
+        }
         scheduleBinaryServerSettlement(
           localHistoryId,
           serverSignalId,
@@ -817,6 +919,12 @@ export function SignalEngine({
             item.id === localHistoryId || item.serverSignalId === serverSignalId
               ? {
                   ...item,
+                  entryEpoch: match.entryEpoch ?? item.entryEpoch,
+                  entryPrice:
+                    typeof match.entryPrice === 'number' && match.entryPrice > 0
+                      ? match.entryPrice
+                      : item.entryPrice,
+                  entrySource: match.entrySource ?? item.entrySource,
                   outcome: settledOutcome,
                   settlementPrice:
                     typeof match.settlementPrice === 'number' ? match.settlementPrice : item.settlementPrice,
@@ -987,7 +1095,10 @@ export function SignalEngine({
     );
   }, [analysisProfile, isFeedActive, feedHealthStatus]);
 
-  const activeBinaryHorizonCfg = BINARY_HORIZONS.find((h) => h.id === binaryHorizon) || BINARY_HORIZONS[0];
+  const activeBinaryHorizonCfg =
+    BINARY_HORIZONS.find((h) => h.id === binaryHorizon) ||
+    BINARY_LONGER_HORIZONS.find((h) => h.id === binaryHorizon) ||
+    BINARY_HORIZONS[0];
   const activeMt5HorizonCfg = MT5_HORIZONS.find((h) => h.id === mt5Horizon) || MT5_HORIZONS[1];
 
   // Refresh MT5 validity countdown every 15s (minutes only, never seconds)
@@ -1321,12 +1432,16 @@ export function SignalEngine({
           getOrFetchCandles(targetSymbol, '1h', 1400).catch(() => []),
         ]);
 
-        const [m1Candles, m5Candles, m15Candles, latestMeta, latestEvents] = await Promise.all([
+        const isExtendedHorizon = isLongerBinaryHorizon(binaryHorizon);
+        const [m1Candles, m5Candles, m15Candles, latestMeta, latestEvents, preloadedContext] = await Promise.all([
           getOrFetchCandles(targetSymbol, '1m', 120).catch(() => []),
           getOrFetchCandles(targetSymbol, '5m', 80).catch(() => []),
           getOrFetchCandles(targetSymbol, '15m', 160).catch(() => []),
           fetchBrokerAssetMeta(currentPlatform.id, targetSymbol).catch(() => brokerMeta),
           fetchUpcomingMarketEvents().catch(() => marketEvents),
+          isExtendedHorizon
+            ? contextCandlesPromise
+            : Promise.resolve<[typeof m1Candles, typeof m1Candles, typeof m1Candles] | null>(null),
         ]);
 
         setBrokerMeta(latestMeta);
@@ -1350,6 +1465,9 @@ export function SignalEngine({
           m1Candles,
           m5Candles,
           m15Candles,
+          h1Candles: preloadedContext ? preloadedContext[2] : undefined,
+          h4Candles: preloadedContext ? preloadedContext[1] : undefined,
+          d1Candles: preloadedContext ? preloadedContext[0] : undefined,
           ticks: normalizedTicks,
           feedStatus: (feedHealthStatus || 'LIVE') as FeedStatus,
           feedSource: feedDiag.endpoint,
@@ -1357,6 +1475,7 @@ export function SignalEngine({
           isOtc: isOtc || latestMeta.isOtc,
           marketEvents: latestEvents,
           preferredExpiry: binaryHorizon,
+          horizonVerified: isHorizonVerifiedPositive(binaryHorizon),
         });
 
         const binaryBelowMinStrength =
@@ -1374,6 +1493,10 @@ export function SignalEngine({
                   : undefined
               )
             : rawBinaryWaitReason;
+
+        const createdEpochSec = Math.floor((binaryRes.generatedAt || Date.now()) / 1000);
+        const plannedEntryEpochSec = createdEpochSec + 6;
+        const plannedExpiryEpochSec = plannedEntryEpochSec + (binaryRes.expirySeconds ?? 60);
 
         const mappedSignal: SignalData = {
           engine: binaryRes.engine,
@@ -1402,6 +1525,10 @@ export function SignalEngine({
           createdAt: binaryRes.createdAt,
           validUntil: binaryRes.validUntil,
           enterWithinSeconds: binaryRes.enterWithinSeconds,
+          entryEpoch:
+            !binaryBelowMinStrength && binaryRes.direction !== 'WAIT' ? plannedEntryEpochSec : null,
+          expiryEpoch:
+            !binaryBelowMinStrength && binaryRes.direction !== 'WAIT' ? plannedExpiryEpochSec : null,
           reasons: binaryBelowMinStrength
             ? [MIN_STRENGTH_WAIT_REASON]
             : binaryRes.direction === 'WAIT' && consistentBinaryWaitReason
@@ -1427,7 +1554,7 @@ export function SignalEngine({
           plainLanguageReason: binaryBelowMinStrength
             ? MIN_STRENGTH_WAIT_REASON
             : consistentBinaryWaitReason || binaryRes.reasons.join(' '),
-          riskNote: 'Trading binary contracts carries full stake risk. algorithmic signals are educational and not financial advice.',
+          riskNote: `Trading binary contracts carries full stake risk. ${SIGNAL_INFO_DISCLAIMER}`,
           gatePassed: !binaryBelowMinStrength && binaryRes.direction !== 'WAIT',
           status: 'READY',
         };
@@ -1443,7 +1570,10 @@ export function SignalEngine({
         onSignalOutput?.(binaryBelowMinStrength ? null : binaryRes);
         setIsRechecking(false);
 
-        contextCandlesPromise
+        const resolveCtxPromise = preloadedContext
+          ? Promise.resolve(preloadedContext)
+          : contextCandlesPromise;
+        resolveCtxPromise
           .then(([d1C, h4C, h1C]) => {
             if (latestSymbolRef.current !== targetSymbol) return;
             const ctx = computeMarketContext({
@@ -1482,9 +1612,10 @@ export function SignalEngine({
             expiry: binaryRes.expiry,
             direction: binaryRes.direction,
             entryPrice: mappedSignal.entryPrice || currentPriceRef.current || currentPrice,
+            entryEpoch: plannedEntryEpochSec,
             strength: binaryRes.strength,
             generatedAt: Date.now(),
-            expiryEpoch: Math.floor(Date.now() / 1000) + (binaryRes.expirySeconds ?? 60),
+            expiryEpoch: plannedExpiryEpochSec,
             outcome: 'PENDING',
             sparkline: safeTicks.slice(-10),
           };
@@ -1515,21 +1646,41 @@ export function SignalEngine({
           setCreditNotice(null);
           logSignalToSupabase(mappedSignal).then((ack) => {
             if (ack.ok && ack.signalId) {
+              const resolvedEntryEpoch = ack.entryEpoch ?? plannedEntryEpochSec;
+              const resolvedExpiryEpoch = ack.expiryEpoch ?? plannedExpiryEpochSec;
+              setSignal((prev) =>
+                prev && prev.generatedAt === mappedSignal.generatedAt
+                  ? {
+                      ...prev,
+                      serverSignalId: ack.signalId,
+                      entryEpoch: resolvedEntryEpoch,
+                      expiryEpoch: resolvedExpiryEpoch,
+                      entrySource: ack.entrySource ?? prev.entrySource,
+                      entryPrice:
+                        typeof ack.entryPrice === 'number' && ack.entryPrice > 0
+                          ? ack.entryPrice
+                          : prev.entryPrice,
+                    }
+                  : prev
+              );
               setSignalHistory((prev) =>
                 prev.map((item) =>
                   item.id === historyItem.id
                     ? {
                         ...item,
                         serverSignalId: ack.signalId,
-                        expiryEpoch: ack.expiryEpoch ?? item.expiryEpoch ?? null,
+                        entryEpoch: resolvedEntryEpoch,
+                        expiryEpoch: resolvedExpiryEpoch,
+                        entrySource: ack.entrySource ?? item.entrySource,
                       }
                     : item
                 )
               );
+              scheduleEntryLockRefresh(historyItem.id, ack.signalId, resolvedEntryEpoch);
               scheduleBinaryServerSettlement(
                 historyItem.id,
                 ack.signalId,
-                ack.expiryEpoch,
+                resolvedExpiryEpoch,
                 binaryRes.expirySeconds,
                 mappedSignal
               );
@@ -1690,6 +1841,11 @@ export function SignalEngine({
             )
           : rawMt5WaitReason;
 
+      const mt5PlannedEntryEpoch =
+        isActionable && mt5Res.orderKind === 'MARKET'
+          ? Math.floor((mt5Res.generatedAt || Date.now()) / 1000) + 6
+          : null;
+
       const generatedSignal: SignalData = {
         engine: mt5Res.engine,
         profile: 'MT5',
@@ -1716,6 +1872,7 @@ export function SignalEngine({
         createdAt: mt5Res.createdAt,
         validUntil: mt5Res.validUntil,
         validityWindowDesc: mt5Res.validityWindowDesc,
+        entryEpoch: mt5PlannedEntryEpoch,
         reasons: mt5BelowMinStrength
           ? [MIN_STRENGTH_WAIT_REASON]
           : mt5Res.direction === 'WAIT' && consistentMt5WaitReason
@@ -1743,7 +1900,7 @@ export function SignalEngine({
           : consistentMt5WaitReason || mt5Res.reasons.join(' '),
         riskNote:
           mt5Res.riskWarning ||
-          `${mt5Res.tradeManagementNote} Algorithmic setups are educational and not financial advice.`,
+          `${mt5Res.tradeManagementNote} ${SIGNAL_INFO_DISCLAIMER}`,
         gatePassed: isActionable,
         status: 'READY',
         historyLearning,
@@ -1817,6 +1974,7 @@ export function SignalEngine({
           timeframe: mt5Res.timeframe,
           direction: mt5Res.direction,
           entryPrice: mt5Res.entryPrice,
+          entryEpoch: mt5PlannedEntryEpoch,
           targetPrice: mt5Res.takeProfit1 ?? undefined,
           strength: mt5Res.strength,
           generatedAt: Date.now(),
@@ -1854,11 +2012,36 @@ export function SignalEngine({
         setCreditNotice(null);
         logSignalToSupabase(generatedSignal).then((ack) => {
           if (ack.ok && ack.signalId) {
+            const resolvedEntryEpoch = ack.entryEpoch ?? mt5PlannedEntryEpoch;
+            setSignal((prev) =>
+              prev && prev.generatedAt === generatedSignal.generatedAt
+                ? {
+                    ...prev,
+                    serverSignalId: ack.signalId,
+                    entryEpoch: resolvedEntryEpoch,
+                    entrySource: ack.entrySource ?? prev.entrySource,
+                    entryPrice:
+                      typeof ack.entryPrice === 'number' && ack.entryPrice > 0
+                        ? ack.entryPrice
+                        : prev.entryPrice,
+                  }
+                : prev
+            );
             setSignalHistory((prev) =>
               prev.map((item) =>
-                item.id === historyItem.id ? { ...item, serverSignalId: ack.signalId } : item
+                item.id === historyItem.id
+                  ? {
+                      ...item,
+                      serverSignalId: ack.signalId,
+                      entryEpoch: resolvedEntryEpoch,
+                      entrySource: ack.entrySource ?? item.entrySource,
+                    }
+                  : item
               )
             );
+            if (mt5Res.orderKind === 'MARKET' && resolvedEntryEpoch) {
+              scheduleEntryLockRefresh(historyItem.id, ack.signalId, resolvedEntryEpoch);
+            }
           }
         });
         setIsLocked(true);
@@ -2055,6 +2238,19 @@ export function SignalEngine({
     ]
   );
 
+  const tradeChecklist = useMemo(
+    () =>
+      signal
+        ? buildTradeChecklist({
+            signal,
+            marketContext,
+            conditions: conditionsAssessment,
+            spreadPips: analysisMode === 'mt5' ? mt5SpreadPips : null,
+          })
+        : null,
+    [signal, marketContext, conditionsAssessment, analysisMode, mt5SpreadPips]
+  );
+
   return (
     <div className="space-y-3.5" id="signal-engine-cockpit">
       {/* 1. COMPACT TOP STATUS BAR */}
@@ -2241,6 +2437,38 @@ export function SignalEngine({
                 );
               })}
             </div>
+            <div className="pt-2 border-t border-slate-800/80 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+                <span className="font-bold text-cyan-300">
+                  Longer horizons (more reliable context, fewer signals)
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Requires H1 + M15 trend agreement (max 60m)
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5" id="longer-timeframe-grid">
+                {BINARY_LONGER_HORIZONS.map((opt) => {
+                  const isActive = opt.id === binaryHorizon;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      id={`tf-btn-longer-${opt.id}`}
+                      onClick={() => setBinaryHorizon(opt.id)}
+                      className={`min-h-[44px] py-2 px-2 rounded-xl text-xs sm:text-sm font-mono transition-all flex flex-col items-center justify-center gap-0.5 text-center cursor-pointer ${
+                        isActive
+                          ? 'bg-gradient-to-b from-slate-800 to-slate-900 border-2 border-cyan-400 text-cyan-200 font-black shadow-md shadow-cyan-500/20'
+                          : 'bg-slate-950 border border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <span className="text-xs font-black leading-tight">{opt.label}</span>
+                      <span className="text-[10px] opacity-75 font-normal">{opt.sub}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <p className="text-xs sm:text-sm text-slate-400 font-sans leading-snug">
               How long until your trade closes. Shorter is faster and noisier, and leaves less time to place the trade.
             </p>
@@ -2576,10 +2804,13 @@ export function SignalEngine({
                 Experimental
               </span>
             </div>
-            <p className="text-xs text-slate-400 max-w-sm mx-auto">
+            <p className="text-xs sm:text-sm text-slate-400 max-w-sm mx-auto">
               {analysisMode === 'quick'
                 ? 'Tap Scan below for an experimental CALL, PUT, or WAIT indicator summary (not a prediction).'
                 : 'Tap Scan below for an experimental Entry, Stop-loss, TP1/TP2, Lot size, or WAIT summary.'}
+            </p>
+            <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+              {SIGNAL_INFO_DISCLAIMER}
             </p>
           </div>
         ) : resultView.kind === 'BLOCKED' ? (
@@ -2590,7 +2821,7 @@ export function SignalEngine({
             <p className="text-[11px] text-slate-400">{resultView.plainLanguageReason}</p>
           </div>
         ) : resultView.kind === 'WAIT' ? (
-          /* WAIT RESULT: Verdict, One Plain Reason, Next Check Window — Nothing Else */
+          /* WAIT RESULT: Verdict, One Plain Reason, Next Check Window, plus 6-Item Checklist & Why WAIT */
           <div data-testid="wait-result-card" className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
@@ -2622,11 +2853,47 @@ export function SignalEngine({
                 )}
               </div>
             </div>
-            <p className="text-xs sm:text-sm text-slate-200 leading-relaxed font-medium">
-              {resultView.reason}
-            </p>
+            <div data-testid="why-wait-box" className="rounded-xl bg-amber-950/25 border border-amber-500/30 p-2.5 space-y-1">
+              <div className="text-[10px] font-mono font-bold uppercase text-amber-300">Why WAIT</div>
+              <p className="text-xs sm:text-sm text-slate-100 leading-relaxed font-medium">
+                {tradeChecklist?.whyWaitText || resultView.reason}
+              </p>
+            </div>
             <p className="text-xs font-mono text-amber-300/90">
               {resultView.checkAgainText}
+            </p>
+            {tradeChecklist && (
+              <div data-testid="trade-checklist-panel" className="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                <div className="text-[10px] font-mono font-bold uppercase text-slate-400">6-Point Condition Checklist</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                  {tradeChecklist.items.map((item) => (
+                    <div key={item.id} className="flex items-start gap-2 rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5">
+                      <span
+                        className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                          item.status === 'green'
+                            ? 'bg-emerald-400'
+                            : item.status === 'red'
+                            ? 'bg-rose-500'
+                            : 'bg-amber-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11px] font-bold text-slate-200">{item.label}</div>
+                        <div className="text-[11px] text-slate-400 leading-snug">{item.summary}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {tradeChecklist.historicalContextText && (
+                  <div data-testid="historical-context-note" className="text-[11px] font-mono text-cyan-200 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5">
+                    <span className="font-bold">Historical context: </span>
+                    <span>{tradeChecklist.historicalContextText}</span>
+                  </div>
+                )}
+              </div>
+            )}
+            <p className="text-[11px] text-slate-400 leading-snug">
+              {SIGNAL_INFO_DISCLAIMER}
             </p>
           </div>
         ) : resultView.kind === 'BINARY' ? (
@@ -2675,7 +2942,7 @@ export function SignalEngine({
               </div>
             </div>
 
-            {/* 2. Single row of 3 key facts: Expiry, Enter within (live seconds), Suggested stake ($) */}
+            {/* 2. Single row of 3 key facts: Expiry, Place your trade now / Lock countdown, Suggested stake ($) */}
             <div className="grid grid-cols-3 gap-2 font-mono text-center">
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
                 <span className="text-xs text-slate-400 block">Expiry</span>
@@ -2683,10 +2950,12 @@ export function SignalEngine({
                   {resultView.keyFacts.expiryLabel}
                 </span>
               </div>
-              <div className={`bg-slate-950 border rounded-xl p-2 ${isExpired ? 'border-rose-500/50' : 'border-emerald-500/40'}`}>
-                <span className="text-xs text-slate-400 block">Enter within</span>
-                <span className={`text-sm font-black block mt-0.5 tabular-nums ${isExpired ? 'text-rose-400' : 'text-emerald-400'}`}>
-                  {isExpired ? 'Expired' : `${Math.max(0, Math.ceil(freshnessSec))}s`}
+              <div className={`bg-slate-950 border rounded-xl p-2 ${isExpired ? 'border-cyan-500/40' : 'border-emerald-500/40'}`}>
+                <span className="text-xs text-slate-400 block">
+                  {isExpired ? 'Entry lock' : 'Place your trade now'}
+                </span>
+                <span className={`text-sm font-black block mt-0.5 tabular-nums ${isExpired ? 'text-cyan-300' : 'text-emerald-400'}`}>
+                  {isExpired ? 'Locked' : `${Math.max(0, Math.ceil(freshnessSec))}s`}
                 </span>
               </div>
               <div className="bg-slate-950 border border-slate-800 rounded-xl p-2">
@@ -2694,6 +2963,47 @@ export function SignalEngine({
                 <span className="text-sm font-black text-white block mt-0.5 tabular-nums">
                   ${resultView.keyFacts.suggestedStakeUsd.toFixed(2)}
                 </span>
+              </div>
+            </div>
+
+            {/* K1 Entry & Expiry Timing Strip (Server entry price locked when 6s countdown ends) */}
+            <div
+              data-testid="entry-window-banner"
+              className={`rounded-xl border px-3 py-2 font-mono text-xs flex flex-wrap items-center justify-between gap-2 ${
+                !isExpired && freshnessSec > 0
+                  ? 'bg-emerald-950/35 border-emerald-500/45 text-emerald-200'
+                  : 'bg-slate-950 border-slate-800 text-slate-300'
+              }`}
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold">
+                  {!isExpired && freshnessSec > 0
+                    ? `Place your trade now (${Math.max(0, Math.ceil(freshnessSec))}s)`
+                    : signal.entrySource === 'server'
+                    ? 'Entry locked on server'
+                    : 'Entry window closed'}
+                </span>
+                {signal.entrySource === 'client' && isExpired && (
+                  <span
+                    data-testid="unverified-entry-badge"
+                    className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold"
+                  >
+                    unverified entry
+                  </span>
+                )}
+              </div>
+              <div className="tabular-nums text-slate-200 font-semibold">
+                Entry{' '}
+                {formatTimeHHMMSS(
+                  signal.entryEpoch ? signal.entryEpoch * 1000 : signal.generatedAt + 6000
+                )}{' '}
+                &rarr; Result{' '}
+                {formatTimeHHMMSS(
+                  signal.expiryEpoch
+                    ? signal.expiryEpoch * 1000
+                    : (signal.entryEpoch ? signal.entryEpoch * 1000 : signal.generatedAt + 6000) +
+                        (signal.expirySeconds ?? 60) * 1000
+                )}
               </div>
             </div>
 
@@ -2709,6 +3019,46 @@ export function SignalEngine({
                 ))}
               </ul>
             </div>
+
+            {/* K2 6-Point Checklist + Historical Context */}
+            {tradeChecklist && (
+              <div data-testid="trade-checklist-panel" className="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                <div className="text-[10px] font-mono font-bold uppercase text-slate-400">
+                  6-Point Condition Checklist
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                  {tradeChecklist.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-start gap-2 rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5"
+                    >
+                      <span
+                        className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                          item.status === 'green'
+                            ? 'bg-emerald-400'
+                            : item.status === 'red'
+                            ? 'bg-rose-500'
+                            : 'bg-amber-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11px] font-bold text-slate-200">{item.label}</div>
+                        <div className="text-[11px] text-slate-400 leading-snug">{item.summary}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {tradeChecklist.historicalContextText && (
+                  <div
+                    data-testid="historical-context-note"
+                    className="text-[11px] font-mono text-cyan-200 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-2.5 py-1.5"
+                  >
+                    <span className="font-bold">Historical context: </span>
+                    <span>{tradeChecklist.historicalContextText}</span>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* 4. One strength chip (ONLY when signal.direction !== 'WAIT') + ONE break-even line */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs font-mono">
@@ -2993,6 +3343,28 @@ export function SignalEngine({
               </ul>
             </div>
 
+            {/* K1 Market Entry Timing Note (when MT5 order is MARKET) */}
+            {resultView.orderKind === 'MARKET' && signal.entryEpoch && (
+              <div className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-xs flex flex-wrap items-center justify-between gap-2 text-slate-300">
+                <div className="flex items-center gap-2">
+                  <span>
+                    Entry {formatTimeHHMMSS(signal.entryEpoch * 1000)} (
+                    {signal.entrySource === 'server' ? 'server tick' : '6s lock window'})
+                  </span>
+                  {signal.entrySource === 'client' && (
+                    <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-semibold">
+                      unverified entry
+                    </span>
+                  )}
+                </div>
+                <span className="tabular-nums text-white font-bold">
+                  {typeof signal.entryPrice === 'number'
+                    ? signal.entryPrice.toFixed(assetPipSpec.decimals)
+                    : resultView.orderTicket.entryText}
+                </span>
+              </div>
+            )}
+
             {/* 5. Single strength chip (ONLY when signal.direction !== 'WAIT') */}
             {signal.direction !== 'WAIT' && (
               <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
@@ -3013,6 +3385,41 @@ export function SignalEngine({
                 </span>
               </div>
             )}
+
+            {/* K2 6-Point Checklist */}
+            {tradeChecklist && (
+              <div data-testid="trade-checklist-panel" className="bg-slate-950/90 border border-slate-800 rounded-xl p-2.5 space-y-2">
+                <div className="text-[10px] font-mono font-bold uppercase text-slate-400">
+                  6-Point Condition Checklist
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs">
+                  {tradeChecklist.items.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-start gap-2 rounded-lg bg-slate-900/70 border border-slate-800/80 px-2.5 py-1.5"
+                    >
+                      <span
+                        className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${
+                          item.status === 'green'
+                            ? 'bg-emerald-400'
+                            : item.status === 'red'
+                            ? 'bg-rose-500'
+                            : 'bg-amber-400'
+                        }`}
+                      />
+                      <div className="min-w-0">
+                        <div className="font-mono text-[11px] font-bold text-slate-200">{item.label}</div>
+                        <div className="text-[11px] text-slate-400 leading-snug">{item.summary}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <p className="text-xs sm:text-sm text-slate-400 leading-snug">
+              {SIGNAL_INFO_DISCLAIMER}
+            </p>
 
             {/* 6. More details accordion (collapsed by default) */}
             <div className="border-t border-slate-800 pt-2">

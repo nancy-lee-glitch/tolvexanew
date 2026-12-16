@@ -1,7 +1,8 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type { SignalHistoryItem, AssetConfig } from '../types.ts';
 import { formatDistanceUnitWord, resolveAssetPipSpec } from '../utils/instrumentMeta.ts';
-import { formatTimeHHMM, getSignalStatusLabel } from '../utils/historyStore.ts';
+import { formatTimeHHMM, formatTimeHHMMSS, getSignalStatusLabel } from '../utils/historyStore.ts';
+import { SIGNAL_INFO_DISCLAIMER } from '../utils/resultView.ts';
 
 interface SignalHistoryProps {
   signals: SignalHistoryItem[];
@@ -21,7 +22,7 @@ export function formatHistoryHorizonLabel(timeframe: string): string {
   const tf = (timeframe || '').trim();
   const lower = tf.toLowerCase();
   if (lower === '30s') return '30s (Legacy)';
-  if (lower === '1m' || lower === '2m' || lower === '3m' || lower === '4m' || lower === '5m') {
+  if (/^\d+m$/.test(lower)) {
     return `${lower.slice(0, -1)} MIN`;
   }
   return tf.toUpperCase();
@@ -373,7 +374,22 @@ export function SignalHistory({
                   <div className="flex flex-wrap items-center gap-4 text-xs tabular-nums">
                     <div>
                       <span className="text-[10px] text-slate-500 block uppercase">Entry</span>
-                      <span className="font-bold text-slate-100">{sig.entryPrice.toFixed(rowSpec.decimals)}</span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-bold text-slate-100">{sig.entryPrice.toFixed(rowSpec.decimals)}</span>
+                        {sig.entrySource === 'client' && (
+                          <span
+                            title="Server entry tick was unavailable within 5s; using live client tick at entry lock."
+                            className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-300 font-semibold"
+                          >
+                            unverified entry
+                          </span>
+                        )}
+                      </div>
+                      <span className="block text-[10px] text-slate-400">
+                        {sig.entryEpoch
+                          ? formatTimeHHMMSS(sig.entryEpoch * 1000)
+                          : formatTimeHHMMSS(sig.generatedAt)}
+                      </span>
                     </div>
                     {sig.targetPrice && (
                       <div>
@@ -381,17 +397,21 @@ export function SignalHistory({
                         <span className="font-bold text-amber-300/90">{sig.targetPrice.toFixed(rowSpec.decimals)}</span>
                       </div>
                     )}
-                    {typeof sig.settlementPrice === 'number' && Number.isFinite(sig.settlementPrice) && (
-                      <div>
-                        <span className="text-[10px] text-slate-500 block uppercase">Exit</span>
-                        <span className="font-bold text-slate-200">{sig.settlementPrice.toFixed(rowSpec.decimals)}</span>
-                        {sig.settledAt && (
-                          <span className="block text-[10px] text-slate-400">
-                            {formatTimeHHMM(sig.settledAt)}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                    <div>
+                      <span className="text-[10px] text-slate-500 block uppercase">Exit</span>
+                      <span className="font-bold text-slate-200">
+                        {typeof sig.settlementPrice === 'number' && Number.isFinite(sig.settlementPrice)
+                          ? sig.settlementPrice.toFixed(rowSpec.decimals)
+                          : '—'}
+                      </span>
+                      <span className="block text-[10px] text-slate-400">
+                        {sig.settledAt
+                          ? formatTimeHHMMSS(sig.settledAt)
+                          : sig.expiryEpoch
+                          ? formatTimeHHMMSS(sig.expiryEpoch * 1000)
+                          : '—'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* 3. Sparkline Chart Visualization */}
@@ -534,6 +554,10 @@ export function SignalHistory({
           )}
         </div>
       )}
+
+      <p className="text-[11px] font-sans text-slate-400 border-t border-slate-800/80 pt-3">
+        {SIGNAL_INFO_DISCLAIMER}
+      </p>
     </div>
   );
 }

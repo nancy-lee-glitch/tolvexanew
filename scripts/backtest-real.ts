@@ -26,6 +26,7 @@ import { resolveAssetPipSpec } from '../src/utils/instrumentMeta.ts';
 import type {
   BinaryExpiry,
   BinaryExpiryChoice,
+  QuickBinaryExpiry,
   Candle,
   SignalStrength,
 } from '../src/utils/engines/types.ts';
@@ -1408,10 +1409,10 @@ export interface SimulatedBinarySignal {
   direction: 'CALL' | 'PUT';
   strength: SignalStrength;
   entryPrice: number;
-  outcomesByHorizon: Record<BinaryExpiry, boolean | null>;
+  outcomesByHorizon: Record<QuickBinaryExpiry, boolean | null>;
 }
 
-const ALL_FIXED_EXPIRIES: Array<{ key: BinaryExpiry; sec: number }> = [
+const ALL_FIXED_EXPIRIES: Array<{ key: QuickBinaryExpiry; sec: number }> = [
   { key: '1m', sec: 60 },
   { key: '2m', sec: 120 },
   { key: '3m', sec: 180 },
@@ -1521,7 +1522,7 @@ export function runBinaryWalkForwardForSymbol(params: {
 
       if (signal.direction === 'WAIT') continue;
 
-      const outcomesByHorizon: Record<BinaryExpiry, boolean | null> = {
+      const outcomesByHorizon: Record<QuickBinaryExpiry, boolean | null> = {
         '1m': null,
         '2m': null,
         '3m': null,

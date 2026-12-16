@@ -48,6 +48,10 @@ const EXPIRY_SECONDS: Record<BinaryExpiry, number> = {
   '3m': 180,
   '4m': 240,
   '5m': 300,
+  '10m': 600,
+  '15m': 900,
+  '30m': 1800,
+  '60m': 3600,
 };
 
 /**
@@ -275,7 +279,17 @@ function determineTimeframeBias(candles: Candle[]): {
 }
 
 function isFixedExpiry(choice?: BinaryExpiryChoice): choice is BinaryExpiry {
-  return choice === '1m' || choice === '2m' || choice === '3m' || choice === '4m' || choice === '5m';
+  return (
+    choice === '1m' ||
+    choice === '2m' ||
+    choice === '3m' ||
+    choice === '4m' ||
+    choice === '5m' ||
+    choice === '10m' ||
+    choice === '15m' ||
+    choice === '30m' ||
+    choice === '60m'
+  );
 }
 
 function chooseDynamicExpiry(params: {
@@ -613,12 +627,30 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
 
   // Horizon-sensitive directional weighting:
   // - 1m weights M1 EMA/RSI & 60s micro-momentum tighter
-  // - 3m, 4m & 5m weight M5/M15 higher-timeframe alignment more heavily (4m interpolated halfway between 3m and 5m)
-  const isLongHorizon = fixedExpiry === '3m' || fixedExpiry === '4m' || fixedExpiry === '5m';
+  // - 3m, 4m, 5m & extended longer horizons weight M5/M15 higher-timeframe alignment more heavily
+  const isExtendedHorizon =
+    fixedExpiry === '10m' || fixedExpiry === '15m' || fixedExpiry === '30m' || fixedExpiry === '60m';
+  const isLongHorizon = fixedExpiry === '3m' || fixedExpiry === '4m' || fixedExpiry === '5m' || isExtendedHorizon;
   const m15Weight =
-    fixedExpiry === '5m' ? 28 : fixedExpiry === '4m' ? 27 : fixedExpiry === '3m' ? 26 : fixedExpiry === '1m' ? 18 : 22;
+    fixedExpiry === '5m' || isExtendedHorizon
+      ? 28
+      : fixedExpiry === '4m'
+      ? 27
+      : fixedExpiry === '3m'
+      ? 26
+      : fixedExpiry === '1m'
+      ? 18
+      : 22;
   const m5Weight =
-    fixedExpiry === '5m' ? 22 : fixedExpiry === '4m' ? 20 : fixedExpiry === '3m' ? 18 : fixedExpiry === '1m' ? 12 : 14;
+    fixedExpiry === '5m' || isExtendedHorizon
+      ? 22
+      : fixedExpiry === '4m'
+      ? 20
+      : fixedExpiry === '3m'
+      ? 18
+      : fixedExpiry === '1m'
+      ? 12
+      : 14;
   const m1EmaWeight = fixedExpiry === '1m' ? 20 : isLongHorizon ? 14 : 18;
   const m1EmaWeakWeight = fixedExpiry === '1m' ? 11 : isLongHorizon ? 9 : 11;
   const tickWeight = fixedExpiry === '1m' ? 22 : isLongHorizon ? 12 : 18;
@@ -772,6 +804,46 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
     expiryChosen: expiry,
     expiryMode: fixedExpiry ? 'FIXED' : 'AUTO',
   };
+
+  const h1Context =
+    isExtendedHorizon && input.h1Candles && input.h1Candles.length >= 21
+      ? determineTimeframeBias(input.h1Candles)
+      : null;
+  const h4Context =
+    isExtendedHorizon && input.h4Candles && input.h4Candles.length >= 21
+      ? determineTimeframeBias(input.h4Candles)
+      : null;
+
+  if (isExtendedHorizon) {
+    snapshot.h1Trend = h1Context?.bias ?? 'NEUTRAL';
+    snapshot.h4Trend = h4Context?.bias ?? 'NEUTRAL';
+    snapshot.m15Trend = m15Context.bias;
+    snapshot.horizonVerified = Boolean(input.horizonVerified);
+
+    if (
+      !h1Context ||
+      h1Context.bias === 'NEUTRAL' ||
+      m15Context.bias === 'NEUTRAL' ||
+      h1Context.bias !== m15Context.bias
+    ) {
+      const reason = 'Higher timeframes disagree';
+      return buildWaitResult({
+        input,
+        nowMs,
+        entryPrice: latestPrice,
+        payoutPct,
+        rawScore: Math.min(rawScore, 55),
+        expiry,
+        whyNotTrade: reason,
+        reasons: [
+          reason,
+          `H1 (${h1Context?.bias ?? 'UNAVAILABLE'}) and M15 (${m15Context.bias}) do not agree for a ${fixedExpiry} horizon.`,
+          'Wait for H1 and M15 trend structure to point in the same direction.',
+        ],
+        inputsSnapshot: { ...snapshot, blocker: 'HTF_DISAGREEMENT' },
+      });
+    }
+  }
 
   // =========================================================================
   // 8. CONFLUENCE, EXPIRY-SPECIFIC THRESHOLDS & CHOP GUARDS -> HONEST WAIT
@@ -1137,6 +1209,31 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
     });
   }
 
+  if (isExtendedHorizon && h1Context) {
+    const dirBias = candidateDirection === 'CALL' ? 'BULLISH' : 'BEARISH';
+    if (h1Context.bias !== dirBias || m15Context.bias !== dirBias) {
+      const reason = 'Higher timeframes disagree';
+      return buildWaitResult({
+        input,
+        nowMs,
+        entryPrice: latestPrice,
+        payoutPct,
+        rawScore: Math.min(rawScore, 55),
+        expiry,
+        whyNotTrade: reason,
+        reasons: [
+          reason,
+          `Candidate direction (${candidateDirection}) conflicts with H1 (${h1Context.bias}) or M15 (${m15Context.bias}).`,
+          'Stand aside until lower-timeframe momentum aligns with H1 and M15.',
+        ],
+        inputsSnapshot: { ...snapshot, blocker: 'HTF_DISAGREEMENT' },
+      });
+    }
+  }
+
+  const finalStrength: SignalStrength =
+    isExtendedHorizon && !input.horizonVerified && strength === 'High' ? 'Medium' : strength;
+
   // =========================================================================
   // 9. ACTIONABLE BINARY SIGNAL (NO SL/TP, NO PROBABILITY %, 6s FRESHNESS)
   // =========================================================================
@@ -1164,7 +1261,7 @@ export function analyzeBinarySignal(input: BinaryEngineInput): BinarySignalOutpu
     direction: candidateDirection,
     expiry,
     expirySeconds: EXPIRY_SECONDS[expiry],
-    strength,
+    strength: finalStrength,
     rawScore: parseFloat(rawScore.toFixed(1)),
     reasons,
     payoutPct,

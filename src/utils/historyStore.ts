@@ -84,6 +84,7 @@ export function parseExpiryDurationSeconds(expiryOrTimeframe?: string): number {
 
 export function resolveBinaryExpiryMs(item: {
   generatedAt: number;
+  entryEpoch?: number | null;
   expiryEpoch?: number | null;
   expiry?: string;
   timeframe?: string;
@@ -92,7 +93,11 @@ export function resolveBinaryExpiryMs(item: {
     return item.expiryEpoch * 1000;
   }
   const durSec = parseExpiryDurationSeconds(item.expiry || item.timeframe);
-  return (item.generatedAt || Date.now()) + durSec * 1000;
+  const entryMs =
+    typeof item.entryEpoch === 'number' && Number.isFinite(item.entryEpoch) && item.entryEpoch > 0
+      ? item.entryEpoch * 1000
+      : (item.generatedAt || Date.now()) + 6000;
+  return entryMs + durSec * 1000;
 }
 
 export function formatTimeHHMM(epochMsOrIso: number | string | null | undefined): string {
@@ -102,6 +107,16 @@ export function formatTimeHHMM(epochMsOrIso: number | string | null | undefined)
   const hh = String(d.getHours()).padStart(2, '0');
   const mm = String(d.getMinutes()).padStart(2, '0');
   return `${hh}:${mm}`;
+}
+
+export function formatTimeHHMMSS(epochMsOrIso: number | string | null | undefined): string {
+  if (epochMsOrIso === null || epochMsOrIso === undefined || epochMsOrIso === '') return '—';
+  const d = typeof epochMsOrIso === 'number' ? new Date(epochMsOrIso) : new Date(epochMsOrIso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
 }
 
 export function getSignalStatusLabel(
@@ -160,6 +175,8 @@ export function mapServerRowToSignalHistoryItem(
     expiry: row.expiry || undefined,
     direction: row.direction,
     entryPrice: row.entry_price,
+    entryEpoch: row.entry_epoch ?? null,
+    entrySource: row.entry_source ?? null,
     targetPrice: row.take_profit_1 ?? undefined,
     strength: row.strength ?? undefined,
     generatedAt: Number.isFinite(createdMs) ? createdMs : Date.now(),
@@ -223,6 +240,14 @@ export function isSignalEligibleForSettlementPoll(
   const dir = String(item.direction || '').toUpperCase();
   const isMt5 = item.platformProfile === 'MT5' || dir === 'BUY' || dir === 'SELL';
   if (isMt5) return true;
+  if (
+    typeof item.entryEpoch === 'number' &&
+    item.entryEpoch > 0 &&
+    item.entrySource !== 'server' &&
+    item.entryEpoch * 1000 <= nowMs
+  ) {
+    return true;
+  }
   const expiryMs = resolveBinaryExpiryMs(item);
   return expiryMs <= nowMs;
 }
@@ -231,6 +256,9 @@ export interface SettlementPollResultItem {
   signalId: string;
   status: 'SETTLED' | 'ALREADY_SETTLED' | 'PENDING' | 'SKIPPED' | 'ERROR';
   outcome?: 'WIN' | 'LOSS' | 'DRAW' | null;
+  entryEpoch?: number | null;
+  entryPrice?: number | null;
+  entrySource?: 'server' | 'client' | null;
   settlementPrice?: number | null;
   settledAt?: string | null;
   rMultiple?: number | null;
@@ -299,6 +327,9 @@ export async function runSettlementPollingPass(params: {
     ) {
       const updatedItem: SignalHistoryItem = {
         ...item,
+        entryEpoch: match.entryEpoch ?? item.entryEpoch,
+        entryPrice: typeof match.entryPrice === 'number' && match.entryPrice > 0 ? match.entryPrice : item.entryPrice,
+        entrySource: match.entrySource ?? item.entrySource,
         outcome: match.outcome,
         settlementPrice:
           typeof match.settlementPrice === 'number' ? match.settlementPrice : item.settlementPrice,
@@ -310,6 +341,14 @@ export async function runSettlementPollingPass(params: {
         newlySettled.push({ item: updatedItem, outcome: match.outcome });
       }
       return updatedItem;
+    }
+    if (match.status === 'PENDING' && (typeof match.entryPrice === 'number' || match.entrySource)) {
+      return {
+        ...item,
+        entryEpoch: match.entryEpoch ?? item.entryEpoch,
+        entryPrice: typeof match.entryPrice === 'number' && match.entryPrice > 0 ? match.entryPrice : item.entryPrice,
+        entrySource: match.entrySource ?? item.entrySource,
+      };
     }
     return item;
   });

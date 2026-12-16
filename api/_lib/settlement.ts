@@ -35,6 +35,9 @@ export interface SignalRecordForSettlement {
   expiry?: string | null;
   strength?: string | null;
   payout_pct?: number | null;
+  entry_epoch?: number | null;
+  entry_source?: 'server' | 'client' | null;
+  order_kind?: string | null;
   expiry_epoch?: number | null;
   created_at: string;
   settled_at?: string | null;
@@ -74,6 +77,8 @@ export interface Mt5SettlementResult {
   rMultiple?: number | null;
 }
 
+export const ENTRY_LOCK_DELAY_SECONDS = 6;
+export const ENTRY_TICK_TIMEOUT_MS = 5000;
 export const MT5_TIMEOUT_HOURS = 48;
 export const MT5_TIMEOUT_SECONDS = MT5_TIMEOUT_HOURS * 3600;
 export const INTEGRITY_MAX_ATR_DRIFT = 0.3;
@@ -98,29 +103,73 @@ export function resolveSignalProfile(row: Pick<SignalRecordForSettlement, 'profi
 
 export function parseExpirySeconds(expiryOrTimeframe: string | null | undefined): number {
   const clean = String(expiryOrTimeframe || '').trim().toLowerCase();
-  if (!clean) return 60;
+  if (!clean) {
+    throw new Error('Unsupported binary expiry: empty expiry string.');
+  }
   if (clean === '30s') return 30;
   const minMatch = /^(\d+)m$/.exec(clean) || /^m(\d+)$/.exec(clean);
   if (minMatch) {
     const mins = Number(minMatch[1]);
-    if (Number.isFinite(mins) && mins >= 1 && mins <= 1440) return mins * 60;
+    if (Number.isInteger(mins) && mins >= 1 && mins <= 60) {
+      return mins * 60;
+    }
+    throw new Error(`Unsupported binary expiry: "${expiryOrTimeframe}" (must be between 1m and 60m).`);
   }
   const hrMatch = /^(\d+)h$/.exec(clean) || /^h(\d+)$/.exec(clean);
   if (hrMatch) {
     const hrs = Number(hrMatch[1]);
-    if (Number.isFinite(hrs) && hrs >= 1 && hrs <= 24) return hrs * 3600;
+    if (Number.isInteger(hrs) && hrs === 1) {
+      return 3600;
+    }
+    throw new Error(`Unsupported binary expiry: "${expiryOrTimeframe}" (max 60m / 1h).`);
   }
-  return 60;
+  throw new Error(`Unsupported binary expiry: "${expiryOrTimeframe}".`);
 }
 
-export function resolveBinaryExpiryEpoch(row: Pick<SignalRecordForSettlement, 'created_at' | 'expiry' | 'timeframe' | 'expiry_epoch'>): number {
+export function resolveBinaryExpiryEpoch(
+  row: Pick<SignalRecordForSettlement, 'created_at' | 'expiry' | 'timeframe' | 'expiry_epoch' | 'entry_epoch'>
+): number {
   if (typeof row.expiry_epoch === 'number' && Number.isFinite(row.expiry_epoch) && row.expiry_epoch > 0) {
     return Math.floor(row.expiry_epoch);
   }
   const createdMs = Date.parse(row.created_at);
   const createdSec = Number.isFinite(createdMs) ? Math.floor(createdMs / 1000) : Math.floor(Date.now() / 1000);
-  const durationSec = parseExpirySeconds(row.expiry || row.timeframe);
-  return createdSec + durationSec;
+  const baseEpochSec =
+    typeof row.entry_epoch === 'number' && Number.isFinite(row.entry_epoch) && row.entry_epoch > 0
+      ? Math.floor(row.entry_epoch)
+      : createdSec;
+  let durationSec = 60;
+  try {
+    durationSec = parseExpirySeconds(row.expiry || row.timeframe);
+  } catch {
+    durationSec = 60;
+  }
+  return baseEpochSec + durationSec;
+}
+
+export async function fetchTickAtEpochWithTimeout(
+  fetchTickFn: (symbol: string, epochSec: number) => Promise<number | null>,
+  symbol: string,
+  epochSec: number,
+  timeoutMs: number = ENTRY_TICK_TIMEOUT_MS
+): Promise<{ price: number | null; timedOut: boolean }> {
+  let timerId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const result = await Promise.race<{ price: number | null; timedOut: boolean }>([
+      fetchTickFn(symbol, epochSec)
+        .then((val) => ({
+          price: typeof val === 'number' && Number.isFinite(val) && val > 0 ? val : null,
+          timedOut: false,
+        }))
+        .catch(() => ({ price: null, timedOut: false })),
+      new Promise<{ price: number | null; timedOut: boolean }>((resolve) => {
+        timerId = setTimeout(() => resolve({ price: null, timedOut: true }), Math.max(50, timeoutMs));
+      }),
+    ]);
+    return result;
+  } finally {
+    if (timerId !== null) clearTimeout(timerId);
+  }
 }
 
 export function computeM5Atr(candles: readonly M5CandleBar[], period = 14): number | null {

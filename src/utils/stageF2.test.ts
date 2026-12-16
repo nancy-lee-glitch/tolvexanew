@@ -5,8 +5,7 @@ import { resolve } from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { analyzeBinarySignal } from './engines/binaryEngine.ts';
-import type { BinaryExpiry } from './engines/types.ts';
-import type { AssetConfig, TimestampedTick } from '../types.ts';
+import type { AssetConfig, QuickBinaryExpiry, TimestampedTick } from '../types.ts';
 import type { Candle } from '../services/liveFeed.ts';
 import { buildResultView, getTimeframePeriodSeconds } from './resultView.ts';
 import { BINARY_HORIZONS } from '../components/SignalEngine.tsx';
@@ -370,7 +369,7 @@ const quietTicks = makeTicks(20, m1Quiet[m1Quiet.length - 1].close - 0.0002, 0.0
   const sig4m = wf.signals.filter((s) => s.mode === '4m');
   assert.ok(sig4m.length > 0, `Expected walk-forward to generate 4m mode signals (got ${sig4m.length})`);
   for (const s of wf.signals) {
-    for (const h of ['1m', '2m', '3m', '4m', '5m'] as BinaryExpiry[]) {
+    for (const h of ['1m', '2m', '3m', '4m', '5m'] as QuickBinaryExpiry[]) {
       assert.ok(h in s.outcomesByHorizon, `Signal missing outcomesByHorizon['${h}']`);
     }
   }

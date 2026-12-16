@@ -1,0 +1,376 @@
+{
+  "kind": "duka_long_research",
+  "generatedAtIso": "2026-12-16T14:40:42.593Z",
+  "datasetAvailable": false,
+  "dataDir": "/app/applet/data/cache-duka-long",
+  "symbolsTested": [],
+  "payoutPct": 85,
+  "breakEvenPct": 54.05,
+  "paramHash": "fa581868f1d308a1684c7d940ce9b82cb1a5c56ca58f5e95fbcaeb54b040a1bf",
+  "splits": {
+    "learning": "2005-01-01..2018-12-31",
+    "validation": "2019-01-01..2022-12-31",
+    "locked": "2023-01-01..2025-12-31"
+  },
+  "horizons": {
+    "5m": {
+      "horizon": "5m",
+      "barTimeframe": "M5",
+      "tested": false,
+      "survived": false,
+      "verdict": "NOT YET TESTED",
+      "sampleSize": 0,
+      "wins": 0,
+      "hitRatePct": null,
+      "ci95LowPct": null,
+      "ci95HighPct": null,
+      "breakEvenPct": 54.05,
+      "summaryText": "Not yet tested — treat as information only",
+      "bestHypothesisId": null
+    },
+    "10m": {
+      "horizon": "10m",
+      "barTimeframe": "M5",
+      "tested": false,
+      "survived": false,
+      "verdict": "NOT YET TESTED",
+      "sampleSize": 0,
+      "wins": 0,
+      "hitRatePct": null,
+      "ci95LowPct": null,
+      "ci95HighPct": null,
+      "breakEvenPct": 54.05,
+      "summaryText": "Not yet tested — treat as information only",
+      "bestHypothesisId": null
+    },
+    "15m": {
+      "horizon": "15m",
+      "barTimeframe": "M15",
+      "tested": false,
+      "survived": false,
+      "verdict": "NOT YET TESTED",
+      "sampleSize": 0,
+      "wins": 0,
+      "hitRatePct": null,
+      "ci95LowPct": null,
+      "ci95HighPct": null,
+      "breakEvenPct": 54.05,
+      "summaryText": "Not yet tested — treat as information only",
+      "bestHypothesisId": null
+    },
+    "30m": {
+      "horizon": "30m",
+      "barTimeframe": "M15",
+      "tested": false,
+      "survived": false,
+      "verdict": "NOT YET TESTED",
+      "sampleSize": 0,
+      "wins": 0,
+      "hitRatePct": null,
+      "ci95LowPct": null,
+      "ci95HighPct": null,
+      "breakEvenPct": 54.05,
+      "summaryText": "Not yet tested — treat as information only",
+      "bestHypothesisId": null
+    },
+    "60m": {
+      "horizon": "60m",
+      "barTimeframe": "H1",
+      "tested": false,
+      "survived": false,
+      "verdict": "NOT YET TESTED",
+      "sampleSize": 0,
+      "wins": 0,
+      "hitRatePct": null,
+      "ci95LowPct": null,
+      "ci95HighPct": null,
+      "breakEvenPct": 54.05,
+      "summaryText": "Not yet tested — treat as information only",
+      "bestHypothesisId": null
+    }
+  },
+  "hypotheses": [
+    {
+      "id": "L1",
+      "shortName": "H4+H1 EMA trend continuation (60m)",
+      "horizon": "60m",
+      "barTimeframe": "H1",
+      "tested": false,
+      "verdict": "NOT YET TESTED",
+      "failureReasons": [
+        "Required historical bar data not yet imported for this hypothesis."
+      ],
+      "learning": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "validation": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "locked": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      }
+    },
+    {
+      "id": "L2",
+      "shortName": "D1+H4+H1 pullback to EMA21 (60m)",
+      "horizon": "60m",
+      "barTimeframe": "H1",
+      "tested": false,
+      "verdict": "NOT YET TESTED",
+      "failureReasons": [
+        "Required historical bar data not yet imported for this hypothesis."
+      ],
+      "learning": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "validation": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "locked": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      }
+    },
+    {
+      "id": "L3",
+      "shortName": "London/NY overlap M15 trend (30m)",
+      "horizon": "30m",
+      "barTimeframe": "M15",
+      "tested": false,
+      "verdict": "NOT YET TESTED",
+      "failureReasons": [
+        "Required historical bar data not yet imported for this hypothesis."
+      ],
+      "learning": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "validation": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "locked": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      }
+    },
+    {
+      "id": "L4",
+      "shortName": "M15 momentum with H1+H4 alignment (15m)",
+      "horizon": "15m",
+      "barTimeframe": "M15",
+      "tested": false,
+      "verdict": "NOT YET TESTED",
+      "failureReasons": [
+        "Required historical bar data not yet imported for this hypothesis."
+      ],
+      "learning": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "validation": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "locked": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      }
+    },
+    {
+      "id": "L5",
+      "shortName": "M5 EMA+RSI with M15+H1 trend (10m)",
+      "horizon": "10m",
+      "barTimeframe": "M5",
+      "tested": false,
+      "verdict": "NOT YET TESTED",
+      "failureReasons": [
+        "Required historical bar data not yet imported for this hypothesis."
+      ],
+      "learning": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "validation": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "locked": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      }
+    },
+    {
+      "id": "L6",
+      "shortName": "M5 pullback to EMA21 with M15+H1 trend (5m)",
+      "horizon": "5m",
+      "barTimeframe": "M5",
+      "tested": false,
+      "verdict": "NOT YET TESTED",
+      "failureReasons": [
+        "Required historical bar data not yet imported for this hypothesis."
+      ],
+      "learning": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "validation": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      },
+      "locked": {
+        "tested": false,
+        "sampleSize": 0,
+        "wins": 0,
+        "losses": 0,
+        "hitRatePct": 0,
+        "ci95LowPct": 0,
+        "ci95HighPct": 0,
+        "pValueOneSided": null,
+        "passesBonferroni": false,
+        "beatsBreakEven": false
+      }
+    }
+  ]
+}

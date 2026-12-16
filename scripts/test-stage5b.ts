@@ -204,7 +204,7 @@ function run() {
   assert.equal(getLowCreditNudge(makeUser(), 0)?.tone, 'rose');
   assert.equal(
     getLowCreditNudge(
-      makeUser({ is_vip: true, vip_expires_at: new Date(nowMs + 86_400_000 * 10).toISOString() }),
+      makeUser({ is_vip: true, vip_expires_at: new Date(Date.now() + 86_400_000 * 10).toISOString() }),
       0
     ),
     null

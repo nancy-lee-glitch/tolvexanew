@@ -35,8 +35,12 @@ export interface SafeCloseAnalysis {
 }
 
 export type SignalStrength = 'Low' | 'Medium' | 'High';
-export type BinaryExpiryWindow = '1m' | '2m' | '3m' | '4m' | '5m';
+export type QuickBinaryExpiry = '1m' | '2m' | '3m' | '4m' | '5m';
+export type LongerBinaryExpiry = '10m' | '15m' | '30m' | '60m';
+export type BinaryExpiryWindow = QuickBinaryExpiry | LongerBinaryExpiry;
 export type BinaryExpirySelection = BinaryExpiryWindow | 'auto';
+
+export type SignalEntrySource = 'server' | 'client';
 
 export interface SignalHistoryItem {
   id: string;
@@ -44,6 +48,8 @@ export interface SignalHistoryItem {
   timeframe: string;
   direction: 'CALL' | 'PUT' | 'BUY' | 'SELL' | 'WAIT';
   entryPrice: number;
+  entryEpoch?: number | null;
+  entrySource?: SignalEntrySource | null;
   targetPrice?: number;
   generatedAt: number;
   strength?: SignalStrength;
@@ -249,6 +255,10 @@ export interface SignalData {
 
   targetPrice?: number;
   entryPrice?: number;
+  entryEpoch?: number | null;
+  entrySource?: SignalEntrySource | null;
+  expiryEpoch?: number | null;
+  serverSignalId?: string | null;
   technicalAudit?: TechnicalAudit;
   expirySeconds?: number;
   mt5?: MT5TradeParameters;

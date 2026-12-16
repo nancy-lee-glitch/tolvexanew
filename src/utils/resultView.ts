@@ -209,6 +209,9 @@ export function truncateBullet(text: string, maxLen = 90): string {
   return `${cutoff.replace(/[.,;:\s]+$/, '')}\u2026`;
 }
 
+export const SIGNAL_INFO_DISCLAIMER =
+  'Market information, not financial advice. No result is guaranteed. Past behaviour does not predict the next trade.';
+
 export function getTimeframePeriodSeconds(tfOrExpiry: string | undefined): number {
   const norm = String(tfOrExpiry || '').trim().toLowerCase();
   if (norm === '1m') return 60;
@@ -216,9 +219,10 @@ export function getTimeframePeriodSeconds(tfOrExpiry: string | undefined): numbe
   if (norm === '3m') return 180;
   if (norm === '4m') return 240;
   if (norm === '5m') return 300;
+  if (norm === '10m' || norm === 'm10') return 600;
   if (norm === '15m' || norm === 'm15') return 900;
   if (norm === '30m' || norm === 'm30') return 1800;
-  if (norm === '1h' || norm === 'h1') return 3600;
+  if (norm === '60m' || norm === '1h' || norm === 'h1') return 3600;
   if (norm === '4h' || norm === 'h4') return 14400;
   if (norm === '1d' || norm === 'd1') return 86400;
   return 180;
@@ -241,6 +245,10 @@ function formatExpiryDurationPhrase(expiryRaw: string): string {
   if (norm === '3m') return '3 minutes';
   if (norm === '4m') return '4 minutes';
   if (norm === '5m') return '5 minutes';
+  if (norm === '10m') return '10 minutes';
+  if (norm === '15m') return '15 minutes';
+  if (norm === '30m') return '30 minutes';
+  if (norm === '60m') return '60 minutes';
   return norm || 'next expiry';
 }
 
@@ -251,6 +259,10 @@ function formatExpiryHyphenDuration(expiryRaw: string): string {
   if (norm === '3m') return '3-minute';
   if (norm === '4m') return '4-minute';
   if (norm === '5m') return '5-minute';
+  if (norm === '10m') return '10-minute';
+  if (norm === '15m') return '15-minute';
+  if (norm === '30m') return '30-minute';
+  if (norm === '60m') return '60-minute';
   return norm || 'short-expiry';
 }
 
@@ -261,6 +273,10 @@ function formatExpiryTileLabel(expiryRaw: string): string {
   if (norm === '3m') return '3 MIN';
   if (norm === '4m') return '4 MIN';
   if (norm === '5m') return '5 MIN';
+  if (norm === '10m') return '10 MIN';
+  if (norm === '15m') return '15 MIN';
+  if (norm === '30m') return '30 MIN';
+  if (norm === '60m') return '60 MIN';
   return norm.toUpperCase();
 }
 
@@ -540,7 +556,7 @@ export function buildResultView(
       breakEvenLine: `Break-even win rate at ${payoutPct}% payout: ${breakEvenWinRatePct.toFixed(2)}%`,
       payoutPct,
       breakEvenWinRatePct,
-      riskLine: 'Never risk more than 2% per trade. Algorithmic signal, not financial advice.',
+      riskLine: `Never risk more than 2% per trade. ${SIGNAL_INFO_DISCLAIMER}`,
       moreDetails: {
         defaultOpen: false,
         entryPrice: Number(signal.entryPrice ?? 0),

@@ -51,6 +51,8 @@ export interface UserSignalHistoryRow {
   profile: 'BINARY_QUICK' | 'MT5';
   platform: string | null;
   entry_price: number;
+  entry_epoch?: number | null;
+  entry_source?: 'server' | 'client' | null;
   stop_loss: number | null;
   take_profit_1: number | null;
   strength: 'Low' | 'Medium' | 'High' | null;
@@ -334,6 +336,8 @@ export function buildMyHistoryCsv(rows: readonly UserSignalHistoryRow[]): string
     'direction',
     'strength',
     'entry_price',
+    'entry_epoch',
+    'entry_source',
     'stop_loss',
     'take_profit_1',
     'settlement_price',
@@ -356,6 +360,8 @@ export function buildMyHistoryCsv(rows: readonly UserSignalHistoryRow[]): string
       escapeCsvCell(r.direction),
       escapeCsvCell(r.strength || ''),
       String(r.entry_price),
+      r.entry_epoch === null || r.entry_epoch === undefined ? '' : String(r.entry_epoch),
+      escapeCsvCell(r.entry_source || ''),
       r.stop_loss === null ? '' : String(r.stop_loss),
       r.take_profit_1 === null ? '' : String(r.take_profit_1),
       r.settlement_price === null ? '' : String(r.settlement_price),

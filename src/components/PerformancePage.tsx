@@ -7,6 +7,7 @@ import {
   type PublicConfidenceCalibrationRow,
   type PublicPerformanceStatRow,
 } from '../utils/performanceHistory.ts';
+import { SIGNAL_INFO_DISCLAIMER } from '../utils/resultView.ts';
 
 interface PerformancePageProps {
   onLaunchCockpit: () => void;
@@ -474,7 +475,8 @@ export function PerformancePage({
           Trading binary options, digital contracts, foreign exchange, and synthetic indices involves high financial risk
           and may not be suitable for all individuals. Rapid price fluctuations can result in the loss of your entire initial
           stake. Historical win rates and statistical analyses do not guarantee future profitability. {siteName} provides
-          quantitative signals for analytical decision support only. Never trade with money you cannot afford to lose.
+          quantitative signals for analytical decision support only. Never trade with money you cannot afford to lose.{' '}
+          {SIGNAL_INFO_DISCLAIMER}
         </p>
       </div>
     </div>

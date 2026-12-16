@@ -5,8 +5,8 @@
  * or labels noise as 'High'. Not a performance claim: real validation is the Stage 4 walk-forward backtest.
  */
 import { analyzeBinarySignal } from '../src/utils/engines/binaryEngine.ts';
-import type { BinaryExpiry, BinaryExpiryChoice } from '../src/utils/engines/types.ts';
-import type { AssetConfig, TimestampedTick } from '../src/types.ts';
+import type { BinaryExpiryChoice } from '../src/utils/engines/types.ts';
+import type { AssetConfig, QuickBinaryExpiry, TimestampedTick } from '../src/types.ts';
 import type { Candle } from '../src/services/liveFeed.ts';
 
 const EURUSD_BENCHMARK: AssetConfig = {
@@ -70,7 +70,7 @@ function run(kind: 'random' | 'trend', seed: number, asset: AssetConfig, preferr
   let win = 0;
   let loss = 0;
   const str: Record<'Low' | 'Medium' | 'High', number> = { Low: 0, Medium: 0, High: 0 };
-  const expCounts: Record<BinaryExpiry, number> = { '1m': 0, '2m': 0, '3m': 0, '4m': 0, '5m': 0 };
+  const expCounts: Record<QuickBinaryExpiry, number> = { '1m': 0, '2m': 0, '3m': 0, '4m': 0, '5m': 0 };
   const hiWin = { w: 0, n: 0 };
 
   for (let t = t0 + 5 * 3600; t < t0 + N - 400; t += 15) {

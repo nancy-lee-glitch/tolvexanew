@@ -4,6 +4,7 @@ import { BLOG_ARTICLES } from '../data/blogArticles.ts';
 import { SafeImage } from './SafeImage.tsx';
 import { getSiteSettings, getPricingPackages, getBrokerPlatforms, resolveBrokerDestinationUrl } from '../utils/siteConfigManager.ts';
 import { useBrand } from '../utils/brand.ts';
+import { SIGNAL_INFO_DISCLAIMER } from '../utils/resultView.ts';
 
 interface LandingPageProps {
   user: UserProfile | null;
@@ -634,7 +635,7 @@ export function LandingPage({
             Check Today&rsquo;s Market Context Before You Trade
           </h2>
           <p className="text-xs sm:text-sm text-slate-300 max-w-xl mx-auto leading-relaxed">
-            Market information only. Not advice or a prediction. Open the free Market Briefing right away with no credit card required.
+            {SIGNAL_INFO_DISCLAIMER} Open the free Market Briefing right away with no credit card required.
           </p>
           <div className="pt-2">
             <button

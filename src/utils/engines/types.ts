@@ -5,7 +5,9 @@ import type {
   BinaryExpiryWindow,
   DistanceUnit,
   FeedHealthStatus,
+  LongerBinaryExpiry,
   PriceDistributionProxy,
+  QuickBinaryExpiry,
   SignalStrength,
   TimestampedTick,
 } from '../../types.ts';
@@ -13,6 +15,7 @@ import type { Candle, FeedStatus } from '../../services/liveFeed.ts';
 
 export type BinaryExpiry = BinaryExpiryWindow;
 export type BinaryExpiryChoice = BinaryExpirySelection;
+export type { QuickBinaryExpiry, LongerBinaryExpiry };
 export type EngineFeedStatus = FeedStatus | FeedHealthStatus;
 
 export interface MarketEventItem {
@@ -38,10 +41,15 @@ export interface BinaryEngineInput {
   m1Candles: Candle[];
   m5Candles?: Candle[];
   m15Candles: Candle[];
+  h1Candles?: Candle[];
+  h4Candles?: Candle[];
+  d1Candles?: Candle[];
   ticks: TimestampedTick[];
   feedStatus: EngineFeedStatus;
   feedSource?: string;
   payoutPct?: number;
+  spreadPips?: number;
+  horizonVerified?: boolean;
   isOtc?: boolean;
   marketEvents?: MarketEventItem[];
   instrumentSpec?: Partial<import('../../types.ts').InstrumentSpec>;

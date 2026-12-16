@@ -34,11 +34,14 @@ import {
   computeHypothesesParamHash,
 } from './hypotheses.ts';
 
-export type ResearchDatasetMode = 'deriv' | 'duka';
+import { runDukaLongResearch } from './dukaLong.ts';
+
+export type ResearchDatasetMode = 'deriv' | 'duka' | 'duka-long';
 
 export interface ResearchCliOptions {
   dataset: ResearchDatasetMode;
   dukaDir: string;
+  dukaLongDir: string;
   r1ReportPath: string;
   reportsDir: string;
 }
@@ -46,6 +49,7 @@ export interface ResearchCliOptions {
 export function parseResearchCliArgs(argv: string[]): ResearchCliOptions {
   let dataset: ResearchDatasetMode = 'deriv';
   let dukaDir = resolve(process.cwd(), 'data/cache-duka');
+  let dukaLongDir = resolve(process.cwd(), 'data/cache-duka-long');
   let r1ReportPath = resolve(process.cwd(), 'reports/research-2026-11-30.md');
   let reportsDir = resolve(process.cwd(), 'reports');
 
@@ -53,20 +57,24 @@ export function parseResearchCliArgs(argv: string[]): ResearchCliOptions {
     const arg = argv[i];
     if (arg === '--dataset' && argv[i + 1]) {
       const val = argv[++i].trim().toLowerCase();
-      if (val !== 'deriv' && val !== 'duka') {
-        throw new Error(`Invalid --dataset "${val}". Expected "deriv" or "duka".`);
+      if (val !== 'deriv' && val !== 'duka' && val !== 'duka-long') {
+        throw new Error(`Invalid --dataset "${val}". Expected "deriv", "duka", or "duka-long".`);
       }
       dataset = val;
     } else if (arg.startsWith('--dataset=')) {
       const val = arg.slice('--dataset='.length).trim().toLowerCase();
-      if (val !== 'deriv' && val !== 'duka') {
-        throw new Error(`Invalid --dataset "${val}". Expected "deriv" or "duka".`);
+      if (val !== 'deriv' && val !== 'duka' && val !== 'duka-long') {
+        throw new Error(`Invalid --dataset "${val}". Expected "deriv", "duka", or "duka-long".`);
       }
       dataset = val;
     } else if (arg === '--duka-dir' && argv[i + 1]) {
       dukaDir = resolve(argv[++i]);
     } else if (arg.startsWith('--duka-dir=')) {
       dukaDir = resolve(arg.slice('--duka-dir='.length));
+    } else if (arg === '--duka-long-dir' && argv[i + 1]) {
+      dukaLongDir = resolve(argv[++i]);
+    } else if (arg.startsWith('--duka-long-dir=')) {
+      dukaLongDir = resolve(arg.slice('--duka-long-dir='.length));
     } else if (arg === '--r1-report' && argv[i + 1]) {
       r1ReportPath = resolve(argv[++i]);
     } else if (arg.startsWith('--r1-report=')) {
@@ -78,13 +86,26 @@ export function parseResearchCliArgs(argv: string[]): ResearchCliOptions {
     }
   }
 
-  return { dataset, dukaDir, r1ReportPath, reportsDir };
+  return { dataset, dukaDir, dukaLongDir, r1ReportPath, reportsDir };
 }
 
 export async function runResearchCli(
   argv: string[] = process.argv.slice(2)
 ): Promise<{ mdPath: string; csvPath: string; summaryPath: string }> {
   const options = parseResearchCliArgs(argv);
+
+  if (options.dataset === 'duka-long') {
+    console.log('============================================================');
+    console.log('  TICKVERE STAGE K3: DUKASCOPY LONG-HORIZON BINARY RESEARCH');
+    console.log('============================================================');
+    const out = await runDukaLongResearch({
+      dukaLongDir: options.dukaLongDir,
+      reportsDir: options.reportsDir,
+    });
+    console.log(`Saved longer-horizon research JSON: ${out.jsonPath}`);
+    console.log(`Saved longer-horizon research report: ${out.mdPath}`);
+    return { mdPath: out.mdPath, csvPath: out.jsonPath, summaryPath: out.jsonPath };
+  }
 
   if (options.dataset === 'duka') {
     console.log('============================================================');

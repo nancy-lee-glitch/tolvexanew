@@ -1035,6 +1035,9 @@ export interface LoggedSignalAck {
   ok: boolean;
   signalId?: string;
   createdAt?: string;
+  entryEpoch?: number | null;
+  entrySource?: 'server' | 'client' | null;
+  entryPrice?: number | null;
   expiryEpoch?: number | null;
 }
 
@@ -1064,6 +1067,7 @@ export async function logSignalToSupabase(signal: any, _userId?: number | null):
         asset: signal.symbol || signal.asset,
         timeframe: signal.expiry || signal.timeframe,
         direction: signal.direction,
+        ...(signal.orderKind ? { order_kind: signal.orderKind } : {}),
         entry_price: Number(signal.entryPrice || 0),
         target_price: signal.targetPrice ? Number(signal.targetPrice) : null,
         stop_loss: signal.mt5?.stopLossPrice ? Number(signal.mt5.stopLossPrice) : null,
@@ -1096,6 +1100,10 @@ export async function logSignalToSupabase(signal: any, _userId?: number | null):
       ok: Boolean(body?.ok ?? true),
       signalId: typeof body?.signalId === 'string' ? body.signalId : undefined,
       createdAt: typeof body?.createdAt === 'string' ? body.createdAt : undefined,
+      entryEpoch: typeof body?.entryEpoch === 'number' ? body.entryEpoch : null,
+      entrySource:
+        body?.entrySource === 'server' || body?.entrySource === 'client' ? body.entrySource : null,
+      entryPrice: typeof body?.entryPrice === 'number' ? body.entryPrice : null,
       expiryEpoch: typeof body?.expiryEpoch === 'number' ? body.expiryEpoch : null,
     };
   } catch {
@@ -1114,6 +1122,9 @@ export async function requestSignalSettlement(signalId?: string): Promise<{
     signalId: string;
     status: 'SETTLED' | 'ALREADY_SETTLED' | 'PENDING' | 'SKIPPED' | 'ERROR';
     outcome?: 'WIN' | 'LOSS' | 'DRAW' | null;
+    entryEpoch?: number | null;
+    entryPrice?: number | null;
+    entrySource?: 'server' | 'client' | null;
     settlementPrice?: number | null;
     settledAt?: string | null;
     rMultiple?: number | null;
@@ -1251,7 +1262,7 @@ export async function fetchUserSignalHistory(
     const { data, error } = await client
       .from('signals')
       .select(
-        'id, asset, timeframe, expiry, direction, profile, platform, entry_price, stop_loss, take_profit_1, strength, payout_pct, expiry_epoch, created_at, settled_at, outcome, settlement_price, r_multiple, settled_reason, integrity_flagged, integrity_reason, user_result, user_result_at'
+        'id, asset, timeframe, expiry, direction, profile, platform, entry_price, entry_epoch, entry_source, stop_loss, take_profit_1, strength, payout_pct, expiry_epoch, created_at, settled_at, outcome, settlement_price, r_multiple, settled_reason, integrity_flagged, integrity_reason, user_result, user_result_at'
       )
       .eq('user_id', userId)
       .neq('direction', 'WAIT')
@@ -1278,6 +1289,10 @@ export async function fetchUserSignalHistory(
         profile,
         platform: r.platform ? String(r.platform) : null,
         entry_price: Number(r.entry_price || 0),
+        entry_epoch:
+          r.entry_epoch !== null && r.entry_epoch !== undefined ? Number(r.entry_epoch) : null,
+        entry_source:
+          r.entry_source === 'server' || r.entry_source === 'client' ? r.entry_source : null,
         stop_loss: r.stop_loss !== null && r.stop_loss !== undefined ? Number(r.stop_loss) : null,
         take_profit_1:
           r.take_profit_1 !== null && r.take_profit_1 !== undefined ? Number(r.take_profit_1) : null,

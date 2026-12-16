@@ -19,10 +19,12 @@ import {
 import {
   MAX_SETTLEMENT_POLL_ATTEMPTS,
   SETTLEMENT_POLL_INTERVAL_MS,
+  formatTimeHHMMSS,
   getSignalStatusLabel,
   mapServerRowToSignalHistoryItem,
   runSettlementPollingPass,
 } from '../utils/historyStore.ts';
+import { SIGNAL_INFO_DISCLAIMER } from '../utils/resultView.ts';
 
 interface MyHistoryPageProps {
   user: UserProfile | null;
@@ -628,17 +630,29 @@ export function MyHistoryPage({
                     <div>
                       <span className="text-slate-500 block">Entry</span>
                       <span className="text-slate-200 font-bold">{row.entry_price.toFixed(spec.decimals)}</span>
+                      <span className="block text-[10px] text-slate-400">
+                        {row.entry_epoch
+                          ? formatTimeHHMMSS(row.entry_epoch * 1000)
+                          : formatTimeHHMMSS(row.created_at)}
+                      </span>
+                      {row.entry_source === 'client' && (
+                        <span className="inline-block mt-0.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-300 font-semibold">
+                          unverified entry
+                        </span>
+                      )}
                     </div>
                     <div>
                       <span className="text-slate-500 block">Exit price</span>
                       <span className="text-slate-200 font-bold">
                         {row.settlement_price !== null ? row.settlement_price.toFixed(spec.decimals) : '—'}
                       </span>
-                      {row.settled_at && (
-                        <span className="block text-[10px] text-slate-400">
-                          {formatDateTime(row.settled_at)}
-                        </span>
-                      )}
+                      <span className="block text-[10px] text-slate-400">
+                        {row.settled_at
+                          ? formatTimeHHMMSS(row.settled_at)
+                          : row.expiry_epoch
+                          ? formatTimeHHMMSS(row.expiry_epoch * 1000)
+                          : '—'}
+                      </span>
                     </div>
                     <div>
                       <span className="text-slate-500 block">Detail</span>
@@ -747,7 +761,17 @@ export function MyHistoryPage({
                           <span className="text-slate-400">({row.expiry || row.timeframe})</span>
                         </td>
                         <td className="py-3 px-4 text-right text-slate-200">
-                          {row.entry_price.toFixed(spec.decimals)}
+                          <div>{row.entry_price.toFixed(spec.decimals)}</div>
+                          <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                            {row.entry_epoch
+                              ? formatTimeHHMMSS(row.entry_epoch * 1000)
+                              : formatTimeHHMMSS(row.created_at)}
+                          </div>
+                          {row.entry_source === 'client' && (
+                            <span className="inline-block mt-0.5 text-[9px] px-1.5 py-0.5 rounded bg-amber-950/60 border border-amber-500/40 text-amber-300 font-semibold whitespace-nowrap">
+                              unverified entry
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right text-slate-200">
                           <div>
@@ -755,11 +779,13 @@ export function MyHistoryPage({
                               ? row.settlement_price.toFixed(spec.decimals)
                               : '—'}
                           </div>
-                          {row.settled_at && (
-                            <div className="text-[10px] text-slate-400 whitespace-nowrap">
-                              {formatDateTime(row.settled_at)}
-                            </div>
-                          )}
+                          <div className="text-[10px] text-slate-400 whitespace-nowrap">
+                            {row.settled_at
+                              ? formatTimeHHMMSS(row.settled_at)
+                              : row.expiry_epoch
+                              ? formatTimeHHMMSS(row.expiry_epoch * 1000)
+                              : '—'}
+                          </div>
                         </td>
                         <td className="py-3 px-4 text-right text-slate-300">
                           {row.r_multiple !== null
@@ -817,6 +843,10 @@ export function MyHistoryPage({
           </div>
         </>
       )}
+
+      <p className="text-xs font-sans text-slate-400 border-t border-slate-800 pt-3">
+        {SIGNAL_INFO_DISCLAIMER}
+      </p>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import {
   type PublishedTestResults,
   type ResearchSummary,
 } from '../utils/testResultsSchema.ts';
+import { SIGNAL_INFO_DISCLAIMER } from '../utils/resultView.ts';
 
 export interface ResultsViewProps {
   data: PublishedTestResults | null;
@@ -434,7 +435,7 @@ export function ResultsView({
           data-testid="results-standing-notice"
           className="font-sans text-xs text-amber-200/90 border-t border-slate-800 pt-3"
         >
-          These results are historical and do not predict future performance.
+          These results are historical and do not predict future performance. {SIGNAL_INFO_DISCLAIMER}
         </p>
       </header>
 

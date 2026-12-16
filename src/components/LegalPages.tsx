@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useBrand } from '../utils/brand.ts';
+import { SIGNAL_INFO_DISCLAIMER } from '../utils/resultView.ts';
 
 export type LegalTab = 'terms' | 'privacy' | 'risk' | 'cookies' | 'refund';
 
@@ -245,7 +246,7 @@ export function LegalPages({ initialTab = 'terms', onClose, onBack, onLaunchCock
               {siteName} is <strong>not a broker</strong> and does not provide personalized investment advice. You must
               be at least <strong>18+</strong> and follow local laws in your country or state. Historical backtests
               shown on /results and live ledger statistics on /performance reflect past samples and do not predict future
-              outcomes.
+              outcomes. {SIGNAL_INFO_DISCLAIMER}
             </p>
           </section>
         )}
