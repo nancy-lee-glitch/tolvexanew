@@ -112,7 +112,15 @@ async function runTests() {
   assert.ok(standaloneIpnSrc.includes('bodyParser: false'));
   console.log('✓ payments/ipn is excluded from router (returns 404) and remains a standalone raw-body function');
 
-  // 4. Key resolution (array, string, url, alias)
+  // 4. Key resolution (req.url primary, query.path fallback with %2F and array, alias)
+  assert.equal(resolveRouteKey({ url: '/api/auth/register?x=1' }), 'auth/register');
+  assert.equal(
+    resolveRouteKey({ url: '/api/auth/register?x=1', query: { path: 'health' } }),
+    'auth/register'
+  );
+  assert.equal(resolveRouteKey({ query: { path: 'auth%2Fregister' } }), 'auth/register');
+  assert.equal(resolveRouteKey({ query: { path: ['auth', 'register'] } }), 'auth/register');
+  assert.equal(resolveRouteKey({ url: '/api/', query: { path: 'auth%2Fregister' } }), 'auth/register');
   assert.equal(resolveRouteKey({ query: { path: ['admin', 'users'] } }), 'admin/users');
   assert.equal(resolveRouteKey({ query: { path: 'signals/log' } }), 'signals/log');
   assert.equal(resolveRouteKey({ url: '/api/health?check=1' }), 'health');
@@ -120,16 +128,25 @@ async function runTests() {
   assert.equal(ALIASES.settings, 'admin/settings');
   assert.equal(resolveRouteKey({ query: { path: 'settings' } }), 'admin/settings');
   assert.equal(resolveRouteKey({ url: '/api/settings' }), 'admin/settings');
-  console.log('✓ resolveRouteKey handles array, string, url fallback, and settings -> admin/settings alias');
+  console.log('✓ resolveRouteKey handles url primary, query.path fallback (%2F/array), and settings -> admin/settings alias');
 
-  // 5. Unknown keys including __proto__ and constructor return 404 safely
+  // 5. Unknown keys, .., backslash, null byte, __proto__, constructor, toString return 404 safely
   for (const badReq of [
     { query: { path: '__proto__' } },
     { query: { path: ['__proto__'] } },
+    { url: '/api/__proto__' },
     { query: { path: 'constructor' } },
     { query: { path: 'toString' } },
     { url: '/api/nonexistent/route' },
+    { url: '/api/../etc' },
+    { url: '/api/../etc', query: { path: 'health' } },
     { url: '/api/../_lib/auth' },
+    { url: '/api/%2e%2e/etc' },
+    { url: '/api/auth\\register' },
+    { url: '/api/auth%5cregister' },
+    { url: '/api/auth%00register' },
+    { query: { path: 'auth\\register' } },
+    { query: { path: 'auth%00register' } },
     { query: {} },
   ]) {
     const r = mockRes();
@@ -137,7 +154,7 @@ async function runTests() {
     assert.equal(r.statusCode, 404, `Expected 404 for ${JSON.stringify(badReq)}, got ${r.statusCode}`);
     assert.deepEqual(r.body, { ok: false, error: 'Not found' });
   }
-  console.log('✓ Unknown, __proto__, constructor, toString, and traversal keys return 404');
+  console.log('✓ Unknown, .., backslash, null byte, __proto__, constructor, and toString return 404');
 
   // 6. admin/users refuses anonymous callers (401/403)
   const adminAnonRes = mockRes();

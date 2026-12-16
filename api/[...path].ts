@@ -34,28 +34,82 @@ export const ALIASES: Record<string, string> = {
   settings: 'admin/settings',
 };
 
-function normalizeSegments(raw: string): string {
-  return raw
-    .split('?')[0]
-    .split('#')[0]
-    .replace(/^\/+|\/+$/g, '');
+function hasUnsafeChars(value: string): boolean {
+  return value.includes('..') || value.includes('\\') || value.includes('\0');
+}
+
+function parsePiecesToKey(
+  rawPieces: string[],
+  stripLeadingApi: boolean
+): { key: string; unsafe: boolean } {
+  const segments: string[] = [];
+
+  for (const piece of rawPieces) {
+    const cleanPiece = piece.split('?')[0].split('#')[0];
+    for (const part of cleanPiece.split('/')) {
+      if (!part) continue;
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(part);
+      } catch {
+        return { key: '', unsafe: true };
+      }
+      if (hasUnsafeChars(part) || hasUnsafeChars(decoded)) {
+        return { key: '', unsafe: true };
+      }
+      for (const sub of decoded.split('/')) {
+        const trimmed = sub.trim();
+        if (!trimmed) continue;
+        if (hasUnsafeChars(trimmed)) {
+          return { key: '', unsafe: true };
+        }
+        segments.push(trimmed);
+      }
+    }
+  }
+
+  if (stripLeadingApi && segments[0] === 'api') {
+    segments.shift();
+  }
+
+  const key = segments.join('/');
+  if (hasUnsafeChars(key)) {
+    return { key: '', unsafe: true };
+  }
+
+  return { key, unsafe: false };
 }
 
 export function resolveRouteKey(req: { query?: Record<string, any>; url?: string } | null | undefined): string {
-  const queryPath = req?.query?.path ?? req?.query?.['...path'];
   let rawKey = '';
 
-  if (Array.isArray(queryPath)) {
-    const joined = queryPath
-      .map((part) => String(part ?? '').trim())
-      .filter(Boolean)
-      .join('/');
-    rawKey = normalizeSegments(joined);
-  } else if (typeof queryPath === 'string' && queryPath.trim().length > 0) {
-    rawKey = normalizeSegments(queryPath);
-  } else if (typeof req?.url === 'string' && req.url.trim().length > 0) {
-    const cleanUrl = normalizeSegments(req.url);
-    rawKey = cleanUrl.startsWith('api/') ? cleanUrl.slice(4) : cleanUrl === 'api' ? '' : cleanUrl;
+  if (typeof req?.url === 'string' && req.url.trim().length > 0) {
+    const rawUrl = req.url.trim().replace(/^https?:\/\/[^/?#]+/i, '');
+    const parsedUrl = parsePiecesToKey([rawUrl], true);
+    if (parsedUrl.unsafe) {
+      return '';
+    }
+    rawKey = parsedUrl.key;
+  }
+
+  if (!rawKey) {
+    const queryPath = req?.query?.path ?? req?.query?.['...path'];
+    if (Array.isArray(queryPath) && queryPath.length > 0) {
+      const parsedQuery = parsePiecesToKey(
+        queryPath.map((part) => String(part ?? '')),
+        false
+      );
+      if (parsedQuery.unsafe) {
+        return '';
+      }
+      rawKey = parsedQuery.key;
+    } else if (typeof queryPath === 'string' && queryPath.trim().length > 0) {
+      const parsedQuery = parsePiecesToKey([queryPath], false);
+      if (parsedQuery.unsafe) {
+        return '';
+      }
+      rawKey = parsedQuery.key;
+    }
   }
 
   if (Object.prototype.hasOwnProperty.call(ALIASES, rawKey)) {
