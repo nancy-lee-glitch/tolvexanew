@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import routerHandler, { ALIASES, ROUTES, resolveRouteKey } from '../api/[...path].ts';
+import routerHandler, { ALIASES, ROUTES, resolveRouteKey } from '../api/router.ts';
 
 function collectFiles(dir: string, relBase = ''): string[] {
   const out: string[] = [];
@@ -55,8 +55,8 @@ async function runTests() {
   );
   assert.deepEqual(
     deployable,
-    ['[...path].ts', 'payments/ipn.ts'],
-    `Expected exact deployable functions [[...path].ts, payments/ipn.ts], got [${deployable.join(', ')}]`
+    ['payments/ipn.ts', 'router.ts'],
+    `Expected exact deployable functions [payments/ipn.ts, router.ts], got [${deployable.join(', ')}]`
   );
   console.log(`✓ Deployable functions count = ${deployable.length} (<= 12): ${deployable.join(', ')}`);
 
@@ -67,7 +67,7 @@ async function runTests() {
     const noExt = rel.replace(/\.(ts|js)$/, '');
     return noExt === 'alerts/index' ? 'alerts' : noExt;
   };
-  const routerSource = fs.readFileSync(path.join(apiDir, '[...path].ts'), 'utf8');
+  const routerSource = fs.readFileSync(path.join(apiDir, 'router.ts'), 'utf8');
 
   for (const rel of nonIpnRouteFiles) {
     const key = expectedKeyFromFile(rel);
@@ -112,10 +112,14 @@ async function runTests() {
   assert.ok(standaloneIpnSrc.includes('bodyParser: false'));
   console.log('✓ payments/ipn is excluded from router (returns 404) and remains a standalone raw-body function');
 
-  // 4. Key resolution (req.url primary, query.path fallback with %2F and array, alias)
+  // 4. Key resolution (query.path primary with %2F and array, req.url fallback, alias)
   assert.equal(resolveRouteKey({ url: '/api/auth/register?x=1' }), 'auth/register');
   assert.equal(
     resolveRouteKey({ url: '/api/auth/register?x=1', query: { path: 'health' } }),
+    'health'
+  );
+  assert.equal(
+    resolveRouteKey({ url: '/api/router?path=auth/register', query: { path: 'auth/register' } }),
     'auth/register'
   );
   assert.equal(resolveRouteKey({ query: { path: 'auth%2Fregister' } }), 'auth/register');
@@ -128,7 +132,7 @@ async function runTests() {
   assert.equal(ALIASES.settings, 'admin/settings');
   assert.equal(resolveRouteKey({ query: { path: 'settings' } }), 'admin/settings');
   assert.equal(resolveRouteKey({ url: '/api/settings' }), 'admin/settings');
-  console.log('✓ resolveRouteKey handles url primary, query.path fallback (%2F/array), and settings -> admin/settings alias');
+  console.log('✓ resolveRouteKey handles query.path primary (%2F/array), req.url fallback, and settings -> admin/settings alias');
 
   // 5. Unknown keys, .., backslash, null byte, __proto__, constructor, toString return 404 safely
   for (const badReq of [

@@ -81,35 +81,43 @@ function parsePiecesToKey(
 }
 
 export function resolveRouteKey(req: { query?: Record<string, any>; url?: string } | null | undefined): string {
-  let rawKey = '';
-
+  // Always reject any URL containing "..", a backslash, or a null byte.
+  let parsedUrlKey = '';
   if (typeof req?.url === 'string' && req.url.trim().length > 0) {
     const rawUrl = req.url.trim().replace(/^https?:\/\/[^/?#]+/i, '');
+    if (hasUnsafeChars(rawUrl)) {
+      return '';
+    }
     const parsedUrl = parsePiecesToKey([rawUrl], true);
     if (parsedUrl.unsafe) {
       return '';
     }
-    rawKey = parsedUrl.key;
+    parsedUrlKey = parsedUrl.key;
   }
 
-  if (!rawKey) {
-    const queryPath = req?.query?.path ?? req?.query?.['...path'];
-    if (Array.isArray(queryPath) && queryPath.length > 0) {
-      const parsedQuery = parsePiecesToKey(
-        queryPath.map((part) => String(part ?? '')),
-        false
-      );
-      if (parsedQuery.unsafe) {
-        return '';
-      }
-      rawKey = parsedQuery.key;
-    } else if (typeof queryPath === 'string' && queryPath.trim().length > 0) {
-      const parsedQuery = parsePiecesToKey([queryPath], false);
-      if (parsedQuery.unsafe) {
-        return '';
-      }
-      rawKey = parsedQuery.key;
+  // Primary source: req.query.path (string or array, decodeURIComponent each piece, "%2F" counts as "/").
+  let rawKey = '';
+  const queryPath = req?.query?.path ?? req?.query?.['...path'];
+  if (Array.isArray(queryPath) && queryPath.length > 0) {
+    const parsedQuery = parsePiecesToKey(
+      queryPath.map((part) => String(part ?? '')),
+      false
+    );
+    if (parsedQuery.unsafe) {
+      return '';
     }
+    rawKey = parsedQuery.key;
+  } else if (typeof queryPath === 'string' && queryPath.trim().length > 0) {
+    const parsedQuery = parsePiecesToKey([queryPath], false);
+    if (parsedQuery.unsafe) {
+      return '';
+    }
+    rawKey = parsedQuery.key;
+  }
+
+  // Fallback only if req.query.path is empty.
+  if (!rawKey) {
+    rawKey = parsedUrlKey;
   }
 
   if (Object.prototype.hasOwnProperty.call(ALIASES, rawKey)) {

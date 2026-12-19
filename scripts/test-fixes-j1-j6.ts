@@ -273,8 +273,8 @@ async function runTests() {
     assert.equal(resRl.statusCode, 429);
   });
 
-  await check('J2: api/[...path].ts & vite.config.ts wire auth/login and Vercel deployable API functions stay <= 12 (strictly 2)', () => {
-    const routerSrc = fs.readFileSync(path.resolve(process.cwd(), 'api/[...path].ts'), 'utf8');
+  await check('J2: api/router.ts & vite.config.ts wire auth/login and Vercel deployable API functions stay <= 12 (strictly 2)', () => {
+    const routerSrc = fs.readFileSync(path.resolve(process.cwd(), 'api/router.ts'), 'utf8');
     const viteSrc = fs.readFileSync(path.resolve(process.cwd(), 'vite.config.ts'), 'utf8');
     assert.ok(routerSrc.includes("'auth/login'"));
     assert.ok(viteSrc.includes("'/api/auth/login'"));
